@@ -15,6 +15,7 @@ import {exportSaves, importSaves} from './saves.js';
 import {findDisc} from './setup_run.js';
 import {packFrom, keepPack, loadPack, download, siteArt} from './hdpack.js';
 import {isT015Pin, productionHd} from './hdpack_production.js';
+import {holdHdGameSession} from './hdpack_compaction.js';
 import {hdWanted, iniGet, iniSet, skipBrowserOpening, openingVideoPresent, openingVideoNeedsGesture, resumeOpeningAudioContext, siteBundlesGame} from './options.js';
 import {t, languages, pageLanguage, urlLanguage, withLanguage, useLanguage, langFile, parseLang, match} from './i18n.js';
 
@@ -1233,4 +1234,9 @@ async function main() {
     showSetup(store);
 }
 
-main();
+// Keep a shared session lock for this page's entire lifetime. Maintenance
+// refuses concurrent updated pages; older pages must still be closed by owner.
+holdHdGameSession(navigator.locks,main,()=>{
+    const zh=/^zh/i.test(new URLSearchParams(location.search).get('lang')||navigator.language||'');
+    status(zh?'HD 资源正在维护，请关闭维护页面后刷新游戏。':'HD resources are being maintained. Close the maintenance page and reload.');
+});

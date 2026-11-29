@@ -60,3 +60,18 @@ await assert.rejects(()=>makePlan({rollbackFull:new Uint8Array(5)}),/ROLLBACK_FU
 await assert.rejects(()=>makePlan({legacyPruned:{...pruned,at:2}}),/LEGACY_DESCRIPTORS/);
 plan=await makePlan();await assert.rejects(()=>plan.apply({...fake(initial()),name:'other'},go),/DB_SCOPE/);
 console.log('CIV2_T015_HD_COMPACTION_SOURCE=PASS');
+
+// Session locking: no gameplay start while exclusive maintenance is held.
+const {holdHdGameSession,HD_SESSION_LOCK}=await import('../hdpack_compaction.js');
+let starts=0,busy=0,holds=0;
+const lockApi=available=>({request:async(name,opts,fn)=>{
+    assert.equal(name,HD_SESSION_LOCK);assert.deepEqual(opts,{mode:'shared',ifAvailable:true});
+    return fn(available?{}:null);
+}});
+await holdHdGameSession(lockApi(false),()=>starts++,()=>busy++,()=>holds++);
+assert.deepEqual([starts,busy,holds],[0,1,0]);
+await holdHdGameSession(lockApi(true),()=>starts++,()=>busy++,()=>holds++);
+assert.deepEqual([starts,busy,holds],[1,1,1]);
+await holdHdGameSession(null,()=>starts++,()=>busy++,()=>holds++);
+assert.deepEqual([starts,busy,holds],[2,1,1]);
+console.log('CIV2_T015_HD_SESSION_LOCK_SOURCE=PASS');

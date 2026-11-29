@@ -3,6 +3,14 @@
 // No schema upgrade, no file/meta transactions, no generic clear.
 import {CHUNK,KEEP,sha256,prunePack} from './hdpack.js';
 import {T015} from './hdpack_production.js';
+export const HD_SESSION_LOCK='civ2-hd-maintenance-v1';
+export function holdHdGameSession(locks,start,busy,hold=()=>new Promise(()=>{})){
+    if(!locks?.request)return start(); // classic browser support unchanged
+    return locks.request(HD_SESSION_LOCK,{mode:'shared',ifAvailable:true},async lock=>{
+        if(!lock){busy();return;}
+        await start();await hold();
+    });
+}
 const PREFIX='t015-v1:', KEY=PREFIX+'info';
 const count=n=>Math.ceil(n/CHUNK);
 const fail=code=>{throw Error(code);};

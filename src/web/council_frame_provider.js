@@ -80,3 +80,78 @@ export async function decodeCouncilFrame({table, nativeFrame, payload, config, a
         if (decoder && decoder.state!=="closed") decoder.close();
     }
 }
+
+
+// Sparse extra pairs have a distinct version; original slots are not AVC
+// timestamps. Verify against the actual AVI bytes before activating a pair.
+export function validateSparseSlots(m,table){
+    const int=(v,min,max)=>Number.isSafeInteger(v)&&v>=min&&v<=max;
+    check(m?.schema===1&&m.nativeStart===0&&table?.nativeStart===0&&
+        int(m.nativeSlotCount,1,36000)&&int(m.pictureCount,1,m.nativeSlotCount)&&
+        int(m.nativeScale,1,1e9)&&int(m.nativeRate,m.nativeScale,1e9)&&
+        Array.isArray(m.slotToPicture)&&m.slotToPicture.length===m.nativeSlotCount&&
+        Array.isArray(table.samples)&&table.samples.length===m.pictureCount,"SPARSE_SHAPE");
+    let next=0;
+    for(const picture of m.slotToPicture){
+        if(picture!==null){check(picture===next,"SPARSE_ORDER");next++;}
+    }
+    check(next===m.pictureCount&&m.slotToPicture[0]===0&&next<m.nativeSlotCount,"SPARSE_COUNT");
+    const tick=m.nativeScale/m.nativeRate*1e6;
+    for(let i=0;i<table.samples.length;i++){
+        const p=table.samples[i];
+        check(Math.abs(p.ptsUs-i*tick)<=1000&&Math.abs(p.durationUs-tick)<=1000,"SPARSE_DENSE_CLOCK");
+    }
+    return Object.freeze({...m,slotToPicture:Object.freeze(m.slotToPicture.slice())});
+}
+
+export function sparseSourceMatches(source,m){
+    try{
+        check(source instanceof Uint8Array&&source.length>=12&&source.length<=128*1024*1024,"SPARSE_SOURCE");
+        const dv=new DataView(source.buffer,source.byteOffset,source.byteLength);
+        const tag=p=>String.fromCharCode(...source.subarray(p,p+4));
+        const u=p=>dv.getUint32(p,true);
+        check(tag(0)==="RIFF"&&tag(8)==="AVI "&&u(4)+8===source.length,"SPARSE_RIFF");
+        let visits=0,movis=0,vid=-1,headers=[],chunks=[];
+        function walk(lo,hi,depth=0,movi=false,stream=-1){
+            check(depth<=12,"SPARSE_DEPTH");
+            for(let p=lo;p<hi;){
+                check(++visits<=200000&&p+8<=hi,"SPARSE_CHUNK");
+                const t=tag(p),n=u(p+4),body=p+8,end=body+n,next=end+(n&1);
+                check(next<=hi,"SPARSE_CHUNK");
+                if(t==="LIST"){
+                    check(n>=4,"SPARSE_LIST");const kind=tag(body);
+                    let s=stream;
+                    if(kind==="strl"){
+                        check(!movi&&stream<0&&headers.length<4,"SPARSE_STRL");
+                        s=headers.length;headers.push(null);
+                    }
+                    if(kind==="movi"){check(!movi&&stream<0,"SPARSE_MOVI");movis++;}
+                    if(movi)check(kind==="rec ","SPARSE_MOVI_LIST");
+                    walk(body+4,end,depth+1,movi||kind==="movi",s);
+                }else if(t==="strh"){
+                    check(!movi&&stream>=0&&n>=56&&headers[stream]===null,"SPARSE_STRH");
+                    headers[stream]=body;
+                }else if(movi&&t!=="JUNK"){
+                    check(/^[0-9]{2}/.test(t),"SPARSE_TAG");
+                    chunks.push([Number(t.slice(0,2)),t.slice(2),n]);
+                }
+                p=next;
+            }
+        }
+        walk(12,source.length);
+        check(movis===1&&headers.length&&headers.every(p=>p!==null),"SPARSE_LAYOUT");
+        for(let i=0;i<headers.length;i++)if(tag(headers[i])==="vids"){check(vid<0,"SPARSE_VIDEO");vid=i;}
+        check(vid>=0,"SPARSE_VIDEO");const h=headers[vid];
+        const scale=u(h+20),rate=u(h+24);
+        check(scale>0&&rate>0&&u(h+28)===0&&u(h+32)===m.nativeSlotCount&&u(h+44)===0&&
+            BigInt(scale)*BigInt(m.nativeRate)===BigInt(rate)*BigInt(m.nativeScale),"SPARSE_NATIVE_CLOCK");
+        let slot=0,picture=0;
+        for(const [s,t,n] of chunks){
+            check(s>=0&&s<headers.length,"SPARSE_STREAM");
+            if(s!==vid)continue;
+            check((t==="dc"||t==="db")&&slot<m.nativeSlotCount&&m.slotToPicture[slot]===(n?picture++:null),"SPARSE_SOURCE_MAP");
+            slot++;
+        }
+        return slot===m.nativeSlotCount&&picture===m.pictureCount;
+    }catch(_){return false;}
+}

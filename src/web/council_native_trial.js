@@ -1,5 +1,6 @@
 // Explicit loopback-only Council0 WebCodecs shadow owner; legacy DIB stays visible.
 import {createCouncilHostBridge} from './council_host_bridge.js';
+import {validateSparseSlots,sparseSourceMatches} from './council_frame_provider.js';
 const shaOK=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
 const hex=x=>Array.from(new Uint8Array(x),b=>b.toString(16).padStart(2,"0")).join("");
 export function createCouncilNativeTrial(input,{makeBridge=createCouncilHostBridge,
@@ -8,14 +9,14 @@ export function createCouncilNativeTrial(input,{makeBridge=createCouncilHostBrid
     let clip=provider?null:input,bridge=null,epoch=0,first=null,end=null,previous=null;
     let loading=false,lastEra=null;
     const lazy=!!provider;
-    let queued=null,pumping=false,slot=null;
+    let queued=null,pumping=false,slot=null,sparse=null;
     input=null;
     const counters={opens:0,closes:0,scheduled:0,dropped:0,frames:0,unchanged:0,failures:0,staleEndHints:0,cancelled:0,renderHits:0,renderMisses:0,renderRejected:0,lazyLoads:0,lazyFallbacks:0};
     let lastFailure=null;
     function fail(code){counters.failures++;lastFailure=code;changed();}
     const changed=()=>{try{onChange();}catch(_){}};
     function close(){
-        epoch++;if(queued)counters.cancelled++;queued=null;slot=null;
+        epoch++;if(queued)counters.cancelled++;queued=null;slot=null;sparse=null;
         if(bridge){bridge.dispose();counters.closes++;}
         bridge=null;first=end=previous=null;
         if(lazy)clip=null;
@@ -38,7 +39,7 @@ export function createCouncilNativeTrial(input,{makeBridge=createCouncilHostBrid
         try{
             const size=source.byteLength;
             if(lazy){loading=true;changed();}
-            const sourceHash=digest(source);source=null;
+            const sourceHash=digest(source);
             const hash=hex(await sourceHash);
             if(ticket!==epoch)return false;
             if(lazy){
@@ -55,11 +56,16 @@ export function createCouncilNativeTrial(input,{makeBridge=createCouncilHostBrid
                     return false;
                 }
             }
+            if(clip.sparseSlots){
+                sparse=validateSparseSlots(clip.sparseSlots,clip.table);
+                if(!sparseSourceMatches(source,sparse)){fail('SPARSE_SOURCE_MAP');close();return false;}
+            }
+            source=null;
             const owner=makeBridge();
             if(!owner.open(clip)){owner.dispose();fail("BRIDGE_OPEN");close();return false;}
             bridge=owner;lastEra=clip.scope;counters.opens++;changed();return true;
         }catch(_){if(ticket===epoch){fail("OPEN_EXCEPTION");close();}return false;}
-        finally{if(lazy){loading=false;changed();}}
+        finally{source=null;if(lazy){loading=false;changed();}}
     }
     async function prepare(frame,last,ticket,owner){
         try{
@@ -94,7 +100,7 @@ export function createCouncilNativeTrial(input,{makeBridge=createCouncilHostBrid
         try{
             while(queued&&ticket===epoch&&bridge){
                 const job=queued;queued=null;
-                const value=await prepare(job.frame,job.last,ticket,bridge);
+                const value=await prepare(job.picture??job.frame,job.lastPicture??job.last,ticket,bridge);
                 if(ticket!==epoch||!bridge){counters.cancelled++;break;}
                 if(!value||!discard(value,job))break;
             }
@@ -105,7 +111,7 @@ export function createCouncilNativeTrial(input,{makeBridge=createCouncilHostBrid
         }
     }
     function schedule(frame,last,width,height){
-        const start=clip?.table?.nativeStart,max=start+clip?.table?.samples?.length-1;
+        const start=clip?.table?.nativeStart,max=start+(sparse?sparse.nativeSlotCount:clip?.table?.samples?.length)-1;
         // Legacy show_frame/seek can run before play_range sets its new end.
         // A successful visible frame is authoritative; the old end is a hint.
         // Do not reject a valid frame or expand past verified media bounds.
@@ -118,6 +124,19 @@ export function createCouncilNativeTrial(input,{makeBridge=createCouncilHostBrid
         }
         if(!Number.isSafeInteger(last)||last<frame||last>max){
             last=frame;counters.staleEndHints++;
+        }
+        if(sparse){
+            // Null slots stay legacy; only actual pictures can be requested.
+            let target=render&&frame<last?frame+1:frame;
+            if(render){while(target<=last&&sparse.slotToPicture[target]===null)target++;}
+            let tail=last;while(tail>=target&&sparse.slotToPicture[tail]===null)tail--;
+            if(target>last||tail<target||sparse.slotToPicture[target]===null)return true;
+            if(render&&slot?.frame===target)return true;
+            if(queued&&queued.frame===target&&queued.last===last)return true;
+            if(slot&&slot.frame!==target)slot=null;
+            if(queued)counters.dropped++;
+            queued={frame:target,last,picture:sparse.slotToPicture[target],lastPicture:sparse.slotToPicture[tail]};
+            counters.scheduled++;changed();if(!pumping)void pump();return true;
         }
         if(render){
             // Look one frame ahead. A seek or late native tick can miss;
@@ -132,6 +151,7 @@ export function createCouncilNativeTrial(input,{makeBridge=createCouncilHostBrid
     }
     function take(frame,width,height,destination){
         if(!render||!bridge)return false;
+        if(sparse&&(!Number.isSafeInteger(frame)||frame<0||frame>=sparse.nativeSlotCount||sparse.slotToPicture[frame]===null))return false;
         if(!slot||slot.frame!==frame){counters.renderMisses++;changed();return false;}
         const bytes=slot.bytes;slot=null;
         if(width!==clip.config.codedWidth||height!==clip.config.codedHeight||

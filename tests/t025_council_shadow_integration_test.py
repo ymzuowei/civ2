@@ -57,6 +57,14 @@ class CouncilShadowIntegration(unittest.TestCase):
         self.assertIn("councilTrial.schedule(frame>>>0,last>>>0,width>>>0,height>>>0)", self.host)
         self.assertNotIn("return councilTrial.prepare(frame", self.host)
 
+    def test_extended_pack_extra_scopes_are_explicitly_gated(self):
+        extra_gate = self.video.split("static int trial_extra_name", 1)[1].split("\\n}", 1)[0]
+        for name in ("ANARCHY0.AVI", "ANARCHY1.AVI", "ANARCHY2.AVI", "LAUNCH.AVI", "WINWIN.AVI"):
+            self.assertIn(name, extra_gate)
+        self.assertIn('getenv("CIV2_T025_EXTENDED_MEDIA") && trial_extra_name(base)', self.video)
+        self.assertIn("if (a->council_trial) media_trial_close(a);", self.video)
+        self.assertIn("a == media_trial_owner", self.video)
+
     def test_latest_frame_scheduler_is_bounded_and_nonblocking(self):
         for token in ("queued=null", "pumping=false", "counters.dropped++",
                       "counters.scheduled++", "void pump()", "width!==clip.config.codedWidth",

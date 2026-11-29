@@ -202,4 +202,32 @@ for(const era of [1,2]){
     visible.schedule(5,6,2,2);await settle();assert.deepEqual(prepared,[1,2]);
     visible.dispose();
 }
+// Extended pack clips share the same lazy owner, bounded frame scheduler and
+// deterministic release path. Exercise every non-Council scope without media.
+{
+    for (const scope of ['WONDER00','ANARCHY0','ANARCHY1','ANARCHY2','LAUNCH','WINWIN']) {
+        let loads=0,disposed=0;
+        const provider={lazy:true,async load(hash,size){
+            assert.equal(hash,sha);assert.equal(size,source.byteLength);loads++;
+            return {...clip,scope};
+        },dispose(){disposed++;}};
+        const {trial,stats}=fixture(provider);
+        assert.equal(trial.available(),true,scope);
+        assert.equal(await trial.open(source),true,scope);
+        assert.equal(loads,1,scope);
+        assert.equal(trial.stats().era,scope);
+        assert.equal(trial.schedule(0,0,2,2),true,scope);
+        await settle();
+        assert.deepEqual(stats().frames,[0],scope);
+        assert.equal(trial.stats().active,1,scope);
+        trial.close();
+        assert.equal(trial.stats().active,0,scope);
+        assert.equal(trial.stats().sharedClipBytes,0,scope);
+        assert.equal(stats().closes,1,scope);
+        trial.dispose();
+        assert.equal(disposed,1,scope);
+        assert.equal(trial.stats().sharedClipBytes,0,scope);
+    }
+}
+
 console.log('CIV2_T025_COUNCIL_NATIVE_TRIAL_SOURCE=PASS');

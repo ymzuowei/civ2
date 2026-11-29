@@ -14,6 +14,7 @@ import {unzip} from './zip.js';
 import {exportSaves, importSaves} from './saves.js';
 import {findDisc} from './setup_run.js';
 import {packFrom, keepPack, loadPack, download, siteArt} from './hdpack.js';
+import {isT015Pin, productionHd} from './hdpack_production.js';
 import {hdWanted, iniGet, iniSet, skipBrowserOpening, openingVideoPresent, openingVideoNeedsGesture, resumeOpeningAudioContext, siteBundlesGame} from './options.js';
 import {t, languages, pageLanguage, urlLanguage, withLanguage, useLanguage, langFile, parseLang, match} from './i18n.js';
 
@@ -579,6 +580,7 @@ const iniLanguage = (bytes) => (iniGet(latin.decode(bytes || new Uint8Array(0)),
 
 async function artInfo(store) {
     const [info, p] = await Promise.all([store.hdGet('info'), pin()]);
+    if (isT015Pin(p)) return productionHd.availability(store,p);
     return info && info.sha256 === p.pack_sha256 ? info : null;
 }
 
@@ -791,9 +793,15 @@ async function play(store) {
     // in this browser once downloaded, used then even where the site has none)
     const siteHd = await siteHdP;
     let kept = await keptP;
-    if (hd && !kept && siteHd && await getArt(store, siteHd))
+    const artPin = hd ? await site.pin.catch(() => null) : null;
+    const productionAtlas = isT015Pin(artPin);
+    if (hd && !productionAtlas && !kept && siteHd && await getArt(store, siteHd))
         kept = await artInfo(store).catch(() => null);
-    const packP = hd && kept ? mark('hd', site.pin.then((p) => loadPack(store, p, timing))).catch((e) => {
+    const packP = hd && (kept || (productionAtlas && siteHd)) ? mark('hd', productionAtlas
+        ? productionHd.load(store, artPin, siteHd, {
+            progress: (done,total) => status(t('web.hd_progress',t('web.hd_downloading'),MB(done),MB(total))),
+            report: r => { window.civ2PrunedOnly=r; timing.packMs=r.packMs; timing.packChunks=Math.ceil(r.packBytes/(4<<20)); },
+        }) : site.pin.then((p) => loadPack(store, p, timing))).catch((e) => {
         console.error(e);
         return null;
     }) : null;

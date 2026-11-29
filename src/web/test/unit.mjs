@@ -898,3 +898,6 @@ await import('./council_native_trial.mjs');
 await import('./council_local_pair.mjs');
 
 await import('./council_host_bridge.mjs');
+
+// T015 production Atlas compatibility and fallback gates.
+await import('./hdpack_production.mjs');

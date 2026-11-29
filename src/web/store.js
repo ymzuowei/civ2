@@ -11,6 +11,8 @@
 // (keys 0, 1 ...) and 'info', its description; not the game's, so not
 // cleared with it.
 
+import {prepareHdCompaction} from './hdpack_compaction.js';
+
 const DB = 'OpenCiv2', FILES = 'files', META = 'meta', HD = 'hd';
 
 function req(r) {
@@ -98,6 +100,15 @@ export async function openStore(onBlocked) {
             for (const [k, v] of entries)
                 s.put(v, k);
             return done(t);
+        },
+        // Explicit maintenance only: normal gameplay never calls this.
+        // The full site fallback must remain available for old runtime rollback.
+        async hdPrepareCompaction(rollbackFull) {
+            const s = db.transaction(HD, 'readonly').objectStore(HD);
+            const [legacyInfo,legacyPruned,additiveInfo] = await Promise.all(
+                ['info','pruned','t015-v1:info'].map(k=>req(s.get(k))));
+            const plan=await prepareHdCompaction({rollbackFull,legacyInfo,legacyPruned,additiveInfo});
+            return {summary:plan.summary, apply:options=>plan.apply(db,options)};
         },
         async hdClear() {
             const t = db.transaction(HD, 'readwrite');

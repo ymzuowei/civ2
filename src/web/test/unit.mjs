@@ -901,3 +901,5 @@ await import('./council_host_bridge.mjs');
 
 // T015 production Atlas compatibility and fallback gates.
 await import('./hdpack_production.mjs');
+
+await import('./hdpack_compaction.mjs');

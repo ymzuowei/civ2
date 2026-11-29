@@ -4,7 +4,7 @@
 import {MemFS} from './wasi.js';
 import {GRAPHICS_PREFERENCE_KEY, resolveGraphicsPreference, graphicsFromQuery, hdArg} from './graphics_choice.js';
 import {runGame} from './host.js';
-import {chooseCouncilSource, chooseLocalCouncilShadow, chooseLocalMediaPack} from './council_local_pair.js';
+import {chooseCouncilSource, chooseLocalCouncilShadow, chooseLocalMediaPack, openLocalRangePack, readLazyMediaPack} from './council_local_pair.js';
 import {chooseOpeningSource, playNativeOpening} from './opening_native.js';
 import {createAudioVolume, audioLabels} from './audio_volume.js';
 import {createToolbarCollapse, toolbarLabels} from './toolbar.js';
@@ -947,7 +947,13 @@ async function play(store) {
     // set this for missing media or explicit ?intro=skip.
     if (hdMovieOptIn)
         env.CIV2_BROWSER_HD_OPENING = '1';
-    const openingSource = query.get('openingNative') === '1' && introNeedsGesture && introAudio && !window.civ2Test
+    // Normal local launch automatically uses an explicitly configured verified pack.
+    // Historical diagnostic flags still select the original manual A/B workflow.
+    const automaticMedia = !window.civ2Test && ['localhost','127.0.0.1'].includes(location.hostname)
+        && query.get('media') !== 'original'
+        && !['openingNative','councilShadow','councilEra','councilRender','councilStateOnly','mediaPack'].some(k=>query.has(k));
+    const packSource = automaticMedia ? chooseOpeningSource(entries) : null;
+    const openingSource = (automaticMedia || query.get('openingNative') === '1') && introNeedsGesture && introAudio && !window.civ2Test
         ? chooseOpeningSource(entries) : null;
     if (openingSource) env.CIV2_T025_OPENING_NATIVE = '1';
     const introDiagnose = new URLSearchParams(location.search).get('intro') === 'diagnose';
@@ -968,11 +974,28 @@ async function play(store) {
         await window.civ2Test(fs, env);
     let code, councilClip=null, openingPair=null;
     let bundled=false;
-    const councilRender=query.get('councilRender')==='1';
+    const councilRender=automaticMedia||query.get('councilRender')==='1';
     const councilEra=query.get('councilEra')??(['2','3'].includes(query.get('mediaPack'))?'auto':'0');
     try {
-        // Explicit local test only. No persistence or ordinary startup prompt.
-        if (query.get('councilShadow') === '1' && (/^[012]$/.test(councilEra)||(councilEra==='auto'&&['2','3'].includes(query.get('mediaPack')))) && !window.civ2Test && ['localhost','127.0.0.1'].includes(location.hostname)) {
+        // No picker or experimental UI in normal mode. Missing/mismatched pack
+        // simply preserves the original game path, including intro=skip.
+        if(automaticMedia){
+            bundled=true;
+            let file=null;
+            try{
+                if(!packSource||typeof VideoDecoder!=='function')throw Error('LOCAL_PACK_UNAVAILABLE');
+                file=await openLocalRangePack();
+                const pack=await readLazyMediaPack(file,packSource,{extended:true});
+                councilClip=pack.council;openingPair=openingSource?pack.opening:null;
+                env.CIV2_T025_COUNCIL_SHADOW='1';env.CIV2_T025_COUNCIL_ERA='auto';
+                env.CIV2_T025_EXTENDED_MEDIA='1';env.CIV2_T025_COUNCIL_RENDER='1';
+                env.CIV2_T025_COUNCIL_STATE_ONLY='1';
+                window.civ2MediaMode='modern';
+            }catch{file?.dispose();window.civ2MediaMode='original';}
+            if(!openingPair)delete env.CIV2_T025_OPENING_NATIVE;
+        }
+        // Explicit local diagnostic only, never the ordinary startup prompt.
+        else if (query.get('councilShadow') === '1' && (/^[012]$/.test(councilEra)||(councilEra==='auto'&&['2','3'].includes(query.get('mediaPack')))) && !window.civ2Test && ['localhost','127.0.0.1'].includes(location.hostname)) {
             const councilSource=chooseCouncilSource(entries,Number(councilEra));
             if(openingSource&&['1','2','3'].includes(query.get('mediaPack'))){
                 bundled=true;
@@ -988,7 +1011,7 @@ async function play(store) {
                               openingVideo: openingSource && (!bundled||openingPair) ? geometry => {
                                   const prepared=openingPair;openingPair=null;
                                   if(bundled&&!prepared)return 0;
-                                  return playNativeOpening({source: openingSource, volume: browserAudio, lang: pageLang, geometry, store:bundled?null:store, prepared});
+                                  return playNativeOpening({source: openingSource, volume: browserAudio, lang: pageLang, geometry, store:bundled?null:store, prepared, automatic:automaticMedia});
                               } : null,
                               onFrame: () => {
                                   timing.frame = Math.round(performance.now());

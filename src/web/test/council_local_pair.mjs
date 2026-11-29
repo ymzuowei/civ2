@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {chooseCouncilSource,verifyCouncilShadowPair,readLocalMediaPack,readLazyMediaPack} from '../council_local_pair.js';
+import {chooseCouncilSource,verifyCouncilShadowPair,readLocalMediaPack,readLazyMediaPack,openLocalRangePack} from '../council_local_pair.js';
 const source=new Uint8Array([1,2]),payload=new Uint8Array([3,4]),sha='0'.repeat(64);
 const manifest={scope:'OWNER_LOCAL_COUNCIL0_SHADOW_ONLY',schema:1,sourceBytes:2,derivedBytes:2,
     sourceSha256:sha,derivedSha256:sha,table:{nativeStart:0,samples:[{ptsUs:0,durationUs:66667,offset:0,size:2,key:true}]},
@@ -88,5 +88,22 @@ assert.equal(chooseCouncilSource([['COUNCIL3.AVI',{data:source}]],3),null);
     assert.deepEqual((await sp.council.load(sha,2)).sparseSlots.slotToPicture,[0,null,null]);sp.council.dispose();
     const bad=await readLazyMediaPack(pack([{...sparse,sparseSlots:{...sparse.sparseSlots,slotToPicture:[0,0,null]}}]),source,{...options,extended:true});
     await assert.rejects(bad.council.load(sha,2),/SPARSE_ORDER/);bad.council.dispose();
+}
+{
+    const bytes=new Uint8Array(32).map((_,i)=>i), calls=[];
+    const fetcher=async(url,opts)=>{
+        assert.equal(url,'/__civ2_local_media/v3');assert.equal(opts.cache,'no-store');assert.equal(opts.redirect,'error');
+        assert.equal(opts.headers['X-Civ2-Local-Media'],'1');calls.push(opts.method);
+        if(opts.method==='HEAD')return new Response(null,{headers:{'Content-Length':'32','X-Civ2-Media-Schema':'3'}});
+        assert.equal(opts.headers.Range,'bytes=4-7');
+        return new Response(bytes.slice(4,8),{status:206,headers:{'Content-Length':'4','Content-Range':'bytes 4-7/32'}});
+    };
+    const file=await openLocalRangePack({fetcher});
+    assert.equal(file.size,32);assert.deepEqual(new Uint8Array(await file.slice(4,8).arrayBuffer()),bytes.slice(4,8));
+    assert.deepEqual(calls,['HEAD','GET']);assert.throws(()=>file.slice(0,33),/LOCAL_PACK_RANGE/);
+    file.dispose();assert.throws(()=>file.slice(4,8),/LOCAL_PACK_RANGE/);
+    await assert.rejects(openLocalRangePack({fetcher:async()=>new Response(null,{status:404})}),/LOCAL_PACK_UNAVAILABLE/);
+    const bad=await openLocalRangePack({fetcher:async(u,o)=>o.method==='HEAD'?fetcher(u,o):new Response(bytes)});
+    await assert.rejects(bad.slice(4,8).arrayBuffer(),/LOCAL_PACK_RANGE/);
 }
 console.log('CIV2_T025_COUNCIL_LOCAL_PAIR_SOURCE=PASS');

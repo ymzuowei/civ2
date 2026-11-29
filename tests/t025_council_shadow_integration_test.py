@@ -126,6 +126,16 @@ class CouncilShadowIntegration(unittest.TestCase):
         self.assertIn("free(throne_owner);",self.hd_graphics)
         self.assertNotIn("static unsigned char *throne_owner",self.hd_graphics)
 
+    def test_normal_media_path_has_no_manual_picker(self):
+        self.assertIn("query.get('media') !== 'original'", self.main)
+        branch = self.main.split("if(automaticMedia){",1)[1].split("else if (query.get('councilShadow')",1)[0]
+        self.assertIn("await openLocalRangePack()", branch)
+        self.assertIn("await readLazyMediaPack(file,packSource,{extended:true})", branch)
+        self.assertNotIn("chooseLocalMediaPack(", branch)
+        self.assertIn("window.civ2MediaMode='original'", branch)
+        self.assertIn("automatic:automaticMedia", self.main)
+        self.assertIn("if(automatic)play.onclick()", (ROOT / "src/web/opening_native.js").read_text(encoding="utf-8"))
+
     def test_owner_local_entry_and_built_module(self):
         self.assertIn("query.get('councilShadow') === '1'", self.main)
         self.assertIn("['localhost','127.0.0.1'].includes(location.hostname)", self.main)

@@ -55,7 +55,7 @@ export function openingRect(g,w=320,h=120){
     const width=Math.min(w*2*scale,r.width,r.height*w/h),height=width*h/w;
     return {left:r.left+(r.width-width)/2,top:r.top+(r.height-height)/2,width,height};
 }
-export async function playNativeOpening({source,volume,lang,geometry,store,prepared=null}){
+export async function playNativeOpening({source,volume,lang,geometry,store,prepared=null,automatic=false}){
     const chinese=/^zh/i.test(lang||'');
     const words=chinese?['实验性开场动画','选择本地配对 JSON 和 MP4 文件','播放','跳过','使用原版 AVI','验证失败，选择原版或重试']:
         ['Experimental opening','Select local pairing JSON and MP4','Play','Skip','Use original AVI','Verification failed; retry or use original'];
@@ -70,7 +70,7 @@ export async function playNativeOpening({source,volume,lang,geometry,store,prepa
         dialog=document.createElement('dialog');
         dialog.style.cssText='color:white;background:black;border:0;padding:16px;max-width:95vw;max-height:95vh;text-align:center';
         const make=(tag,text)=>{const e=document.createElement(tag);if(text)e.textContent=text;dialog.append(e);return e;};
-        const heading=make('h2',words[0]);
+        const heading=make('h2',automatic?(chinese?'开场动画':'Opening animation'):words[0]);
         const status=make('p',words[1]);
         const meta=make('input'),media=make('input');
         for(const input of [meta,media]){input.type='file';input.style.display='block';input.style.margin='8px auto';}
@@ -151,6 +151,9 @@ export async function playNativeOpening({source,volume,lang,geometry,store,prepa
             // Verified by the single package picker; keep the existing Play gesture.
             for(const e of [meta,media,remember,forget])e.hidden=true;
             status.textContent=chinese?'素材包已验证，点击播放。':'Pack verified; click Play.';actions();
+            // The normal Start Game gesture has already unlocked audio. If the
+            // browser rejects video.play(), existing trial fallback plays original AVI.
+            if(automatic)play.onclick();
         }else if(store){
             const rev=revision;
             readOpeningCache(store,source).then(c=>{

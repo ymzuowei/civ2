@@ -1,4 +1,4 @@
-// Owner-local, one session only. No network, storage or object URLs.
+// Owner-local, one session only. Optional fixed loopback range transport; no storage.
 import {planCouncilSeek,validateSparseSlots} from './council_frame_provider.js';
 import {verifyOpeningPair} from './opening_native.js';
 const MAX=128*1024*1024, META=4*1024*1024;
@@ -154,8 +154,46 @@ export async function readLazyMediaPack(file,openingSource,{subtle=globalThis.cr
         if(!row||row.meta.sourceBytes!==size)return null;
         const bytes=new Uint8Array(await file.slice(row.offset,row.offset+row.n).arrayBuffer());
         return verifyCouncilPayload(hash,bytes,row.meta,{era:row.era,id:row.id,subtle,supported});
-    },dispose(){file=null;directory.clear();}};
+    },dispose(){file?.dispose?.();file=null;directory.clear();}};
     return {opening,council};
+}
+
+// Same bounded slice interface as File. No whole-pack fetch, redirect, disk cache or
+// remote URL. The loopback server exposes only an explicitly verified local pack.
+export async function openLocalRangePack({fetcher=globalThis.fetch,timeoutMs=5000}={}){
+    const url='/__civ2_local_media/v3',max=12+8*META+1024*1024*1024;
+    const request=async(method,range,consume)=>{
+        const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),timeoutMs);
+        try{
+            const headers={'X-Civ2-Local-Media':'1',...(range?{Range:range}:{})};
+            const response=await fetcher(url,{method,headers,cache:'no-store',redirect:'error',credentials:'same-origin',signal:controller.signal});
+            try{return await consume(response);}
+            finally{if(response.body&&!response.body.locked)await response.body.cancel().catch(()=>{});}
+        }finally{clearTimeout(timer);}
+    };
+    const size=await request('HEAD',null,r=>{
+        const s=Number(r.headers.get('Content-Length'));
+        if(r.status!==200||r.headers.get('X-Civ2-Media-Schema')!=='3'||!Number.isSafeInteger(s)||s<13||s>max)throw Error('LOCAL_PACK_UNAVAILABLE');
+        return s;
+    });
+    let disposed=false;
+    return {size,slice(start,end=size){
+        if(disposed||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<=start||end>size||end-start>MAX)throw Error('LOCAL_PACK_RANGE');
+        const read=()=>request('GET','bytes='+start+'-'+(end-1),async r=>{
+            const n=end-start;
+            if(disposed||r.status!==206||r.headers.get('Content-Range')!=='bytes '+start+'-'+(end-1)+'/'+size||
+               r.headers.get('Content-Length')!==String(n)||!r.body)throw Error('LOCAL_PACK_RANGE');
+            const out=new Uint8Array(n),reader=r.body.getReader();let at=0;
+            try{
+                while(true){const {done,value}=await reader.read();if(done)break;
+                    if(disposed||at+value.byteLength>n)throw Error('LOCAL_PACK_RANGE');
+                    out.set(value,at);at+=value.byteLength;}
+                if(at!==n||disposed)throw Error('LOCAL_PACK_RANGE');
+                return out.buffer;
+            }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
+        });
+        return {arrayBuffer:read,async text(){return new TextDecoder().decode(await read());}};
+    },dispose(){disposed=true;}};
 }
 
 export async function chooseLocalMediaPack(openingSource,councilSource,lang,era,auto=false,extended=false){

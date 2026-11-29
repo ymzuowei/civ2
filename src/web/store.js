@@ -91,6 +91,35 @@ export async function openStore(onBlocked) {
         async get(k) {
             return req(tx('readonly').get(k));
         },
+        // Hosted first install is all-or-nothing. Never clear or overwrite.
+        async installHostedEmpty(entries,game) {
+            return new Promise((resolve,reject)=>{
+                const t=db.transaction([FILES,META],'readwrite'),f=t.objectStore(FILES),m=t.objectStore(META);
+                let reason=null,finished=false;
+                const stop=code=>{reason??=code;try{t.abort();}catch{}};
+                t.onabort=()=>reject(Error(reason||'HOSTED_ABORT'));
+                t.onerror=()=>{reason??='HOSTED_WRITE_ERROR';};
+                t.oncomplete=()=>finished&&!reason?resolve():reject(Error('HOSTED_INCOMPLETE'));
+                const count=f.count(),meta=m.get('game');
+                let ready=0;
+                const check=()=>{
+                    if(++ready!==2)return;
+                    if(count.result!==0||meta.result!==undefined)return stop('HOSTED_EXISTING_GAME');
+                    let i=0;
+                    const next=()=>{
+                        try{
+                            if(i===entries.length){
+                                const r=m.add(game,'game');r.onsuccess=()=>{finished=true;};return;
+                            }
+                            const [k,data,mtime]=entries[i++];
+                            const r=f.add({data,mtime},k);r.onsuccess=next;
+                        }catch{return stop('HOSTED_WRITE_ERROR');}
+                    };
+                    next();
+                };
+                count.onsuccess=meta.onsuccess=check;
+            });
+        },
         async hdGet(k) {
             return req(db.transaction(HD, 'readonly').objectStore(HD).get(k));
         },

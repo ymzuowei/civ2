@@ -16,6 +16,7 @@ import {findDisc} from './setup_run.js';
 import {packFrom, keepPack, loadPack, download, siteArt} from './hdpack.js';
 import {isT015Pin, productionHd} from './hdpack_production.js';
 import {holdHdGameSession} from './hdpack_compaction.js';
+import {hostedPin,installHostedFirst} from './hosted_install.js';
 import {hdWanted, iniGet, iniSet, skipBrowserOpening, openingVideoPresent, openingVideoNeedsGesture, resumeOpeningAudioContext, siteBundlesGame} from './options.js';
 import {t, languages, pageLanguage, urlLanguage, withLanguage, useLanguage, langFile, parseLang, match} from './i18n.js';
 
@@ -1220,6 +1221,21 @@ async function main() {
     }
     // a first visit to a site with the game (make web GAME=1): its copy
     // kept, then the game
+    if (!setup && await store.count()===0) {
+        try {
+            const hosted=hostedPin(document);
+            if(hosted){
+                $('install').hidden=false;
+                await installHostedFirst({pin:hosted,store,origin:location.origin,
+                    verifyGame:files=>typeof findGame(files)!=='string',
+                    progress:(done,total)=>installProgress(t('web.install_download',MB1(done),MB1(total)),done/total)});
+                return play(store);
+            }
+        } catch(e) {
+            console.error(e);$('install').hidden=true;status(t('web.copy_failed',e.message));
+            return showSetup(store,true);
+        }
+    }
     const g = setup ? null : await siteGame();
     if (g) {
         try {

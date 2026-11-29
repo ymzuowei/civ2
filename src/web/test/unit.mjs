@@ -903,3 +903,5 @@ await import('./council_host_bridge.mjs');
 await import('./hdpack_production.mjs');
 
 await import('./hdpack_compaction.mjs');
+
+await import('./hosted_install.mjs');

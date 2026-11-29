@@ -169,4 +169,37 @@ for(const era of [1,2]){
     assert.equal(trial.stats().loading,false);
     trial.dispose();
 }
+
+{
+    // Synthetic RIFF with real chunk boundaries, leading picture, middle and tail holes.
+    const chunk=(tag,bytes)=>{const out=Buffer.alloc(8+bytes.length+(bytes.length&1));out.write(tag);out.writeUInt32LE(bytes.length,4);Buffer.from(bytes).copy(out,8);return out;};
+    const list=(tag,bytes)=>chunk('LIST',Buffer.concat([Buffer.from(tag),bytes]));
+    const sizes=[3,0,0,3,0,3,0];const h=Buffer.alloc(56);h.write('vids');h.writeUInt32LE(1,20);h.writeUInt32LE(15,24);h.writeUInt32LE(sizes.length,32);
+    const avi=chunk('RIFF',Buffer.concat([Buffer.from('AVI '),list('hdrl',list('strl',chunk('strh',h))),list('movi',Buffer.concat(sizes.map(n=>chunk('00dc',Buffer.alloc(n)))))]));
+    const sparseSlots={schema:1,nativeStart:0,nativeSlotCount:7,nativeScale:1,nativeRate:15,pictureCount:3,slotToPicture:[0,null,null,1,null,2,null]};
+    const table={nativeStart:0,samples:[0,1,2].map(i=>({ptsUs:Math.round(i*1e6/15),durationUs:66667}))};
+    const x={...clip,scope:'WONDER00',table,sparseSlots};
+    const {trial,stats}=fixture(x);
+    assert.equal(await trial.open(new Uint8Array(avi)),true);
+    assert.equal(trial.schedule(1,6,2,2),true);await settle();assert.deepEqual(stats().frames,[]);
+    assert.equal(trial.schedule(3,6,2,2),true);await settle();assert.deepEqual(stats().frames,[1]);
+    assert.equal(trial.schedule(5,6,2,2),true);await settle();assert.deepEqual(stats().frames,[1,2]);
+    assert.equal(trial.schedule(6,6,2,2),true);await settle();assert.deepEqual(stats().frames,[1,2]);
+    trial.dispose();
+    const bad=fixture({...x,sparseSlots:{...sparseSlots,slotToPicture:[0,null,1,null,null,2,null]}});
+    assert.equal(await bad.trial.open(new Uint8Array(avi)),false);
+    assert.equal(bad.trial.stats().lastFailure,'SPARSE_SOURCE_MAP');
+    const prepared=[];
+    const owner={open:()=>true,dispose(){},startRange:()=>true,prepare:async frame=>{prepared.push(frame);return {status:'ready'};},takePrepared:()=>new Uint8ClampedArray(16).fill(255)};
+    const visible=createCouncilNativeTrial(x,{makeBridge:()=>owner,render:true,digest:async()=>new Uint8Array(32).buffer});
+    assert.equal(await visible.open(new Uint8Array(avi)),true);
+    assert.equal(visible.schedule(0,6,2,2),true);await settle();
+    assert.deepEqual(prepared,[1]);assert.equal(visible.stats().readyFrame,3);
+    assert.equal(visible.take(1,2,2,new Uint8Array(16)),false);
+    assert.equal(visible.take(3,2,2,new Uint8Array(16)),true);
+    visible.schedule(3,6,2,2);await settle();
+    assert.deepEqual(prepared,[1,2]);assert.equal(visible.take(5,2,2,new Uint8Array(16)),true);
+    visible.schedule(5,6,2,2);await settle();assert.deepEqual(prepared,[1,2]);
+    visible.dispose();
+}
 console.log('CIV2_T025_COUNCIL_NATIVE_TRIAL_SOURCE=PASS');

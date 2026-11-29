@@ -1,5 +1,5 @@
 // Owner-local, one session only. No network, storage or object URLs.
-import {planCouncilSeek} from './council_frame_provider.js';
+import {planCouncilSeek,validateSparseSlots} from './council_frame_provider.js';
 import {verifyOpeningPair} from './opening_native.js';
 const MAX=128*1024*1024, META=4*1024*1024;
 const hex=x=>Array.from(new Uint8Array(x),b=>b.toString(16).padStart(2,'0')).join('');
@@ -23,7 +23,7 @@ const extraId=id=>typeof id==='string'&&/^(?:WONDER(?:0[0-9]|1[0-9]|2[0-7])|ANAR
 async function verifyCouncilPayload(sourceHash,payload,m,{subtle,supported,era,id='COUNCIL'+era}){
     if(!subtle||!(payload instanceof Uint8Array)||!payload.length||payload.length>MAX||
        (!(validEra(era)&&id==='COUNCIL'+era)&&!(extraId(id)&&m?.opacityProof==='IV41_PACKET_HEADER_OPAQUE_V1'))||
-       m?.scope!==('OWNER_LOCAL_'+id+'_SHADOW_ONLY')||m.schema!==1||
+       m?.scope!==('OWNER_LOCAL_'+id+'_SHADOW_ONLY')||!(m.schema===1||(m.schema===2&&extraId(id)&&m.qualityProfile==='T025-sparse-CRF20-v1'&&m.audioMode==='NATIVE_ORIGINAL_ONLY'))||
        !Number.isSafeInteger(m.sourceBytes)||m.sourceBytes<1||m.sourceBytes>MAX||
        m.derivedBytes!==payload.length||!sha(m.sourceSha256)||!sha(m.derivedSha256))throw Error('PAIR_IDENTITY');
     if(sourceHash!==m.sourceSha256)throw Error('PAIR_DIGEST');
@@ -35,6 +35,8 @@ async function verifyCouncilPayload(sourceHash,payload,m,{subtle,supported,era,i
        c.description.some(x=>!Number.isInteger(x)||x<0||x>255)||
        !Array.isArray(t?.samples)||t.samples.length>36000||!t.samples.length)
         throw Error('PAIR_CONFIG');
+    const sparse=m.schema===2?validateSparseSlots(m.sparseSlots,t):null;
+    if(m.schema===1&&m.sparseSlots!==undefined)throw Error('PAIR_SCHEMA');
     planCouncilSeek(t,t.nativeStart,payload.length);
     planCouncilSeek(t,t.nativeStart+t.samples.length-1,payload.length);
     if(hex(await subtle.digest('SHA-256',payload))!==m.derivedSha256)throw Error('PAIR_DIGEST');
@@ -43,7 +45,7 @@ async function verifyCouncilPayload(sourceHash,payload,m,{subtle,supported,era,i
     if(!(await supported(config)).supported)throw Error('DECODER_UNSUPPORTED');
     // No source alpha claim: shadow does not render into game DIB.
     return {scope:id,shadowOnly:true,verified:true,sourceSha256:m.sourceSha256,
-        derivedSha256:m.derivedSha256,payload,table:t,config};
+        derivedSha256:m.derivedSha256,payload,table:t,config,...(sparse?{sparseSlots:sparse}:{})};
 }
 export async function chooseLocalCouncilShadow(source,lang='en',era=0,render=false){
     const zh=/^zh/i.test(lang||'');
@@ -138,7 +140,7 @@ export async function readLazyMediaPack(file,openingSource,{subtle=globalThis.cr
         const ids=new Set();
         for(const meta of m.extras){
             const id=meta?.clipId,n=meta?.derivedBytes;
-            if(!extraId(id)||ids.has(id)||meta.schema!==1||meta.scope!=='OWNER_LOCAL_'+id+'_SHADOW_ONLY'||
+            if(!extraId(id)||ids.has(id)||!(meta.schema===1||(meta.schema===2&&meta.qualityProfile==='T025-sparse-CRF20-v1'&&meta.audioMode==='NATIVE_ORIGINAL_ONLY'))||meta.scope!=='OWNER_LOCAL_'+id+'_SHADOW_ONLY'||
                meta.opacityProof!=='IV41_PACKET_HEADER_OPAQUE_V1'||!Number.isSafeInteger(n)||n<1||n>MAX||
                !sha(meta.sourceSha256)||!sha(meta.derivedSha256)||!Number.isSafeInteger(meta.sourceBytes)||
                meta.sourceBytes<1||meta.sourceBytes>MAX||directory.has(meta.sourceSha256))throw Error('PACK_LAYOUT');

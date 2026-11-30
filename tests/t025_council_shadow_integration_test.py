@@ -129,7 +129,8 @@ class CouncilShadowIntegration(unittest.TestCase):
     def test_normal_media_path_has_no_manual_picker(self):
         self.assertIn("query.get('media') !== 'original'", self.main)
         branch = self.main.split("if(automaticMedia){",1)[1].split("else if (query.get('councilShadow')",1)[0]
-        self.assertIn("await openLocalRangePack()", branch)
+        self.assertIn("await openLocalRangePack({hosted:remoteMedia,timeoutMs:remoteMedia?30000:5000})", branch)
+        self.assertIn("const remoteMedia = hostedMediaPin(document,location.origin)", self.main)
         self.assertIn("await readLazyMediaPack(file,packSource,{extended:true})", branch)
         self.assertNotIn("chooseLocalMediaPack(", branch)
         self.assertIn("window.civ2MediaMode='original'", branch)

@@ -4,7 +4,7 @@
 import {MemFS} from './wasi.js';
 import {GRAPHICS_PREFERENCE_KEY, resolveGraphicsPreference, graphicsFromQuery, hdArg} from './graphics_choice.js';
 import {runGame} from './host.js';
-import {chooseCouncilSource, chooseLocalCouncilShadow, chooseLocalMediaPack, openLocalRangePack, readLazyMediaPack} from './council_local_pair.js';
+import {chooseCouncilSource, chooseLocalCouncilShadow, chooseLocalMediaPack, openLocalRangePack, readLazyMediaPack, hostedMediaPin} from './council_local_pair.js';
 import {chooseOpeningSource, playNativeOpening} from './opening_native.js';
 import {createAudioVolume, audioLabels} from './audio_volume.js';
 import {createToolbarCollapse, toolbarLabels} from './toolbar.js';
@@ -959,7 +959,8 @@ async function play(store) {
         env.CIV2_BROWSER_HD_OPENING = '1';
     // Normal local launch automatically uses an explicitly configured verified pack.
     // Historical diagnostic flags still select the original manual A/B workflow.
-    const automaticMedia = !window.civ2Test && ['localhost','127.0.0.1'].includes(location.hostname)
+    const remoteMedia = hostedMediaPin(document,location.origin);
+    const automaticMedia = !window.civ2Test && (remoteMedia || ['localhost','127.0.0.1'].includes(location.hostname))
         && query.get('media') !== 'original'
         && !['openingNative','councilShadow','councilEra','councilRender','councilStateOnly','mediaPack'].some(k=>query.has(k));
     const packSource = automaticMedia ? chooseOpeningSource(entries) : null;
@@ -994,7 +995,7 @@ async function play(store) {
             let file=null;
             try{
                 if(!packSource||typeof VideoDecoder!=='function')throw Error('LOCAL_PACK_UNAVAILABLE');
-                file=await openLocalRangePack();
+                file=await openLocalRangePack({hosted:remoteMedia,timeoutMs:remoteMedia?30000:5000});
                 const pack=await readLazyMediaPack(file,packSource,{extended:true});
                 councilClip=pack.council;openingPair=openingSource?pack.opening:null;
                 env.CIV2_T025_COUNCIL_SHADOW='1';env.CIV2_T025_COUNCIL_ERA='auto';

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {chooseCouncilSource,verifyCouncilShadowPair,readLocalMediaPack,readLazyMediaPack,openLocalRangePack} from '../council_local_pair.js';
+import {chooseCouncilSource,verifyCouncilShadowPair,readLocalMediaPack,readLazyMediaPack,openLocalRangePack,hostedMediaPin} from '../council_local_pair.js';
 const source=new Uint8Array([1,2]),payload=new Uint8Array([3,4]),sha='0'.repeat(64);
 const manifest={scope:'OWNER_LOCAL_COUNCIL0_SHADOW_ONLY',schema:1,sourceBytes:2,derivedBytes:2,
     sourceSha256:sha,derivedSha256:sha,table:{nativeStart:0,samples:[{ptsUs:0,durationUs:66667,offset:0,size:2,key:true}]},
@@ -107,3 +107,31 @@ assert.equal(chooseCouncilSource([['COUNCIL3.AVI',{data:source}]],3),null);
     await assert.rejects(bad.slice(4,8).arrayBuffer(),/LOCAL_PACK_RANGE/);
 }
 console.log('CIV2_T025_COUNCIL_LOCAL_PAIR_SOURCE=PASS');
+
+{
+    const sha='a'.repeat(64), size=32, doc={querySelectorAll:()=>[{content:sha+':32'}]};
+    assert.deepEqual(hostedMediaPin(doc,'https://example.test'),{sha,size});
+    assert.equal(hostedMediaPin(doc,'http://example.test'),null);
+    assert.equal(hostedMediaPin({querySelectorAll:()=>[]},'https://example.test'),null);
+    assert.equal(hostedMediaPin({querySelectorAll:()=>[{content:sha+':32'},{content:sha+':32'}]},'https://example.test'),null);
+    const calls=[], bytes=new Uint8Array([1,2,3,4]);
+    const fetcher=async(url,opts)=>{
+        assert.equal(url,'/__civ2_hosted/v1/media/'+sha);
+        assert.equal(opts.credentials,'same-origin');
+        assert.equal(opts.redirect,'error');
+        assert.equal(opts.headers['X-Civ2-Local-Media'],undefined);
+        calls.push(opts.method);
+        const headers={'X-Civ2-Media-Schema':'3','X-Civ2-Media-SHA256':sha};
+        if(opts.method==='HEAD')return new Response(null,{headers:{...headers,'Content-Length':'32'}});
+        assert.equal(opts.headers.Range,'bytes=4-7');
+        return new Response(bytes,{status:206,headers:{...headers,'Content-Length':'4','Content-Range':'bytes 4-7/32'}});
+    };
+    const file=await openLocalRangePack({hosted:{sha,size},fetcher});
+    assert.deepEqual(new Uint8Array(await file.slice(4,8).arrayBuffer()),bytes);
+    assert.deepEqual(calls,['HEAD','GET']);
+    file.dispose();
+    await assert.rejects(openLocalRangePack({hosted:{sha,size:33},fetcher}),/HOSTED_PACK_PIN/);
+    const broken=await openLocalRangePack({hosted:{sha,size},fetcher:async(u,o)=>o.method==='HEAD'?fetcher(u,o):new Response(bytes,{status:206,headers:{'Content-Length':'4','Content-Range':'bytes 4-7/32'}})});
+    await assert.rejects(broken.slice(4,8).arrayBuffer(),/LOCAL_PACK_RANGE/);
+    broken.dispose();
+}

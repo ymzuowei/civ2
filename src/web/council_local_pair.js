@@ -160,12 +160,21 @@ export async function readLazyMediaPack(file,openingSource,{subtle=globalThis.cr
 
 // Same bounded slice interface as File. No whole-pack fetch, redirect, disk cache or
 // remote URL. The loopback server exposes only an explicitly verified local pack.
-export async function openLocalRangePack({fetcher=globalThis.fetch,timeoutMs=5000}={}){
-    const url='/__civ2_local_media/v3',max=12+8*META+1024*1024*1024;
+export function hostedMediaPin(doc,origin){
+    if(!/^https:\/\/[^/]+$/.test(origin))return null;
+    const tags=doc.querySelectorAll('meta[name="civ2-hosted-media"]');
+    const m=tags.length===1&&/^([a-f0-9]{64}):([1-9][0-9]{0,9})$/.exec(tags[0].content);
+    if(!m)return null;
+    const size=Number(m[2]);
+    return size>=13&&size<=12+8*META+1024*1024*1024?{sha:m[1],size}:null;
+}
+export async function openLocalRangePack({fetcher=globalThis.fetch,timeoutMs=5000,hosted=null}={}){
+    if(hosted&&(!sha(hosted.sha)||!Number.isSafeInteger(hosted.size)||hosted.size<13||hosted.size>12+8*META+1024*1024*1024))throw Error('HOSTED_PACK_PIN');
+    const url=hosted?'/__civ2_hosted/v1/media/'+hosted.sha:'/__civ2_local_media/v3',max=12+8*META+1024*1024*1024;
     const request=async(method,range,consume)=>{
         const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),timeoutMs);
         try{
-            const headers={'X-Civ2-Local-Media':'1',...(range?{Range:range}:{})};
+            const headers={...(hosted?{}:{'X-Civ2-Local-Media':'1'}),...(range?{Range:range}:{})};
             const response=await fetcher(url,{method,headers,cache:'no-store',redirect:'error',credentials:'same-origin',signal:controller.signal});
             try{return await consume(response);}
             finally{if(response.body&&!response.body.locked)await response.body.cancel().catch(()=>{});}
@@ -174,6 +183,7 @@ export async function openLocalRangePack({fetcher=globalThis.fetch,timeoutMs=500
     const size=await request('HEAD',null,r=>{
         const s=Number(r.headers.get('Content-Length'));
         if(r.status!==200||r.headers.get('X-Civ2-Media-Schema')!=='3'||!Number.isSafeInteger(s)||s<13||s>max)throw Error('LOCAL_PACK_UNAVAILABLE');
+        if(hosted&&(s!==hosted.size||r.headers.get('X-Civ2-Media-SHA256')!==hosted.sha))throw Error('HOSTED_PACK_PIN');
         return s;
     });
     let disposed=false;
@@ -182,7 +192,7 @@ export async function openLocalRangePack({fetcher=globalThis.fetch,timeoutMs=500
         const read=()=>request('GET','bytes='+start+'-'+(end-1),async r=>{
             const n=end-start;
             if(disposed||r.status!==206||r.headers.get('Content-Range')!=='bytes '+start+'-'+(end-1)+'/'+size||
-               r.headers.get('Content-Length')!==String(n)||!r.body)throw Error('LOCAL_PACK_RANGE');
+               r.headers.get('Content-Length')!==String(n)||!r.body||(hosted&&(r.headers.get('X-Civ2-Media-SHA256')!==hosted.sha||r.headers.get('X-Civ2-Media-Schema')!=='3')))throw Error('LOCAL_PACK_RANGE');
             const out=new Uint8Array(n),reader=r.body.getReader();let at=0;
             try{
                 while(true){const {done,value}=await reader.read();if(done)break;

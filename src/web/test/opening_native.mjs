@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict';
 import {webcrypto,createHash} from 'node:crypto';
-import {chooseOpeningSource,verifyOpeningPair,openingOutcome,openingRect,readOpeningCache,rememberOpening,forgetOpening} from '../opening_native.js';
+import {chooseOpeningSource,verifyOpeningPair,verifyStandaloneOpening,openingOutcome,openingRect,readOpeningCache,rememberOpening,forgetOpening} from '../opening_native.js';
 const source=new Uint8Array([1,2,3]),derived=new Uint8Array([4,5]);
 const hash=x=>createHash('sha256').update(x).digest('hex');
 const m={schema:1,scope:'OWNER_LOCAL_OPENING_ONLY',source_sha256:hash(source),derived_sha256:hash(derived),source_bytes:3,derived_bytes:2,duration_s:92};
 assert.equal(chooseOpeningSource([['VIDEO/OPENING.AVI',{data:source}]]),source);
 assert.equal(chooseOpeningSource([['VIDEO/OPENING.AVI',{data:source}],['video/opening.avi',{data:source}]]),null);
 assert.equal((await verifyOpeningPair(source,derived,m,webcrypto.subtle)).blob.size,2);
+const independent={schema:1,scope:m.scope,derived_sha256:m.derived_sha256,derived_bytes:derived.length,duration_s:92};
+assert.equal((await verifyStandaloneOpening(derived,independent,webcrypto.subtle)).blob.size,2);
+await assert.rejects(verifyStandaloneOpening(new Uint8Array([4,6]),independent,webcrypto.subtle),/DIGEST/);
+await assert.rejects(verifyStandaloneOpening(derived,{...independent,derived_bytes:3},webcrypto.subtle),/PAIR/);
 await assert.rejects(verifyOpeningPair(source,new Uint8Array([4,6]),m,webcrypto.subtle),/OPENING_DIGEST/);
 await assert.rejects(verifyOpeningPair(source,derived,{...m,duration_s:200},webcrypto.subtle),/OPENING_PAIR/);
 assert.equal(openingOutcome({status:'ended'},92,92),1);

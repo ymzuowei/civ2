@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {chooseCouncilSource,verifyCouncilShadowPair,readLocalMediaPack,readLazyMediaPack,openLocalRangePack,hostedMediaPin} from '../council_local_pair.js';
+import {chooseCouncilSource,verifyCouncilShadowPair,readLocalMediaPack,readLazyMediaPack,openLocalRangePack,hostedMediaPin,readStandaloneOpening,STANDALONE_LOCAL_PACK} from '../council_local_pair.js';
 const source=new Uint8Array([1,2]),payload=new Uint8Array([3,4]),sha='0'.repeat(64);
 const manifest={scope:'OWNER_LOCAL_COUNCIL0_SHADOW_ONLY',schema:1,sourceBytes:2,derivedBytes:2,
     sourceSha256:sha,derivedSha256:sha,table:{nativeStart:0,samples:[{ptsUs:0,durationUs:66667,offset:0,size:2,key:true}]},
@@ -135,3 +135,41 @@ console.log('CIV2_T025_COUNCIL_LOCAL_PAIR_SOURCE=PASS');
     await assert.rejects(broken.slice(4,8).arrayBuffer(),/LOCAL_PACK_RANGE/);
     broken.dispose();
 }
+
+{
+    // Synthetic response from the trusted exact-pack provider. The test only
+    // allocates the header and opening payload, not a 192 MB fake pack.
+    const {sha:pin,size}=STANDALONE_LOCAL_PACK;
+    const h=new TextEncoder().encode(JSON.stringify({schema:3,opening:{
+        schema:1,scope:'OWNER_LOCAL_OPENING_ONLY',derived_sha256:sha,
+        derived_bytes:payload.length,duration_s:92}}));
+    const prefix=new Uint8Array(12);
+    prefix.set(new TextEncoder().encode('CIV2M03\n'));
+    new DataView(prefix.buffer).setUint32(8,h.length,true);
+    const blob=new Blob([prefix,h,payload]),ranges=[];
+    const headers={'X-Civ2-Media-Schema':'3','X-Civ2-Media-SHA256':pin};
+    const fetcher=async(url,o)=>{
+        assert.equal(url,'/__civ2_local_media/v3');
+        if(o.method==='HEAD')return new Response(null,{headers:{...headers,'Content-Length':String(size)}});
+        const m=/^bytes=(\d+)-(\d+)$/.exec(o.headers.Range);
+        const first=+m[1],last=+m[2];ranges.push([first,last]);
+        assert(last<blob.size);
+        return new Response(blob.slice(first,last+1),{status:206,headers:{...headers,
+            'Content-Length':String(last-first+1),'Content-Range':'bytes '+first+'-'+last+'/'+size}});
+    };
+    const file=await openLocalRangePack({fetcher,standaloneLocal:true});
+    const result=await readStandaloneOpening(file,options);
+    assert.equal(result.blob.size,payload.length);
+    assert.equal(result.duration,92);
+    assert.deepEqual(ranges,[[0,11],[12,11+h.length],[12+h.length,blob.size-1]]);
+    file.dispose();
+    await assert.rejects(readStandaloneOpening({size},options),/STANDALONE_PACK_PIN/);
+    await assert.rejects(openLocalRangePack({standaloneLocal:true,fetcher:async()=>new Response(null,
+        {headers:{...headers,'X-Civ2-Media-SHA256':'f'.repeat(64),'Content-Length':String(size)}})}),/STANDALONE_PACK_PIN/);
+    const bad=await openLocalRangePack({standaloneLocal:true,fetcher:async(u,o)=>o.method==='HEAD'?fetcher(u,o):
+        new Response(prefix,{status:206,headers:{'Content-Length':'12','Content-Range':'bytes 0-11/'+size}})});
+    await assert.rejects(readStandaloneOpening(bad,options),/STANDALONE_PACK_PIN/);
+    bad.dispose();
+    await assert.rejects(openLocalRangePack({standaloneLocal:true,hosted:STANDALONE_LOCAL_PACK,fetcher}),/STANDALONE_LOCAL_ONLY/);
+}
+console.log('CIV2_T015_STANDALONE_OPENING_PACK=PASS');

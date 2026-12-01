@@ -9,6 +9,11 @@ i32 gfx_throne_dissolve_blit(DibSurface *surface,RECT *rect,uint cell_size,int m
 /* CIV2-R019: opt-in Council trace, identical on native SDL and Web/WASM.
  * Only event ids, frame numbers and timing; no media or speech content. */
 EXTERN_C void plat_log(const char *fmt, ...);
+#ifdef __wasm__
+/* One modal Council instance; reset at construction/destruction. Text is
+   the existing advice, not a substitute animation or invented speech. */
+static bool council_text_only=false;
+#endif
 static void council_trace(const char *stage, int advisor, int first, int last)
 {
   if (getenv("CIV2_LOG_COUNCIL"))
@@ -5140,9 +5145,16 @@ i32 EndgameMovieWindow::arrival_movie_wnd_create(int civ)
     advance_civ = civ;
   }
   gfx_get_screen_rect(&screen_bounds);
+#ifdef __wasm__
+  if(!getenv("CIV2_T015_INDEPENDENT_MEDIA"))
+#endif
   file_require_cdrom((const char *)&str_civ2_civ2_exe);
   str_clear((char *)avi_path);
   str_append((char *)avi_path,(const char *)&str_civ2_video_winwin_avi);
+#ifdef __wasm__
+  if(getenv("CIV2_T015_INDEPENDENT_MEDIA")) found=1;
+  else
+#endif
   found = file_resolve_path((const char *)avi_path);
   if (found == 0) {
     result = 0;
@@ -5181,6 +5193,7 @@ i32 EndgameMovieWindow::arrival_movie_wnd_create(int civ)
         if (open_err == -0x7ffbfeac) {
           popup_game((const char *)&str_vfwnotregistered_3);
         }
+        movie_dll.dll_handle_free();
         result = 0;
       }
     }
@@ -6405,6 +6418,9 @@ CouncilWindow::CouncilWindow()
      docs/BUGS.md) */
   speech_advisor_index = 0;
   council_state.wnd = this;
+#ifdef __wasm__
+  council_text_only=false;
+#endif
 }
 
 /* 005167d9 auto */
@@ -6416,6 +6432,9 @@ CouncilWindow::~CouncilWindow()
   *(pointer *)&vtable = ((pointer *)&leader_anim_frame_starts_block.ptr_fun_3 + 6);
   try_level = try_level & 0xff;
   council_state.wnd = 0;
+#ifdef __wasm__
+  council_text_only=false;
+#endif
   (*((char *)&try_level + 0)) = 8;
   /* inlined unwind funclet 0051689f */ { ctrl_dtor(&council_close_button); }
   (*((char *)&try_level + 0)) = 7;
@@ -6541,6 +6560,12 @@ i32 CouncilWindow::init(u32 civ,int cheat_mode)
     str_append((char *)avi_path,(const char *)&str_civ2_video);
     str_append((char *)avi_path,(const char *)council_text_file);
     str_append((char *)avi_path,(const char *)&str_avi_3);
+#ifdef __wasm__
+    /* Independent media is addressed by the logical clip name at the
+       platform adapter; resolving an obsolete AVI on disk would reject it. */
+    if(getenv("CIV2_T015_INDEPENDENT_MEDIA")) choice=1;
+    else
+#endif
     choice = file_resolve_path((const char *)avi_path);
     if (choice == 0) {
       result = 0;
@@ -6555,10 +6580,21 @@ i32 CouncilWindow::init(u32 civ,int cheat_mode)
         result = 1;
       }
       else {
-        if (open_err == -0x7ffbfeac) {
-          popup_game((const char *)&str_vfwnotregistered_7);
+#ifdef __wasm__
+        if(getenv("CIV2_T015_INDEPENDENT_MEDIA")){
+          council_text_only=true;
+          /* Keep usable advice for normal Council; anarchy has no advice
+             buttons, but still opens a closable modal. */
+          this->speech_advisor_index=0;
+          result=1;
+        }else
+#endif
+        {
+          if (open_err == -0x7ffbfeac) {
+            popup_game((const char *)&str_vfwnotregistered_7);
+          }
+          result = 0;
         }
-        result = 0;
       }
     }
   }
@@ -6582,7 +6618,17 @@ void CouncilWindow::run_modal()
   dialog.show_modal(0);
   this->SurfaceWindow::show();
   wnd_flush_paint();
-  if (council_active_2 != 0) {
+#ifdef __wasm__
+  if(council_text_only && council_active_2==0){
+    this->speech_advisor_index=0;
+    this->draw_speech(0);
+  }
+#endif
+  if (council_active_2 != 0
+#ifdef __wasm__
+      && !council_text_only
+#endif
+      ) {
     ((WndBase *)&video_window_head)->move_xy(ui_metrics.border_width + 1,ui_metrics.caption_height + 1);
     ((SurfaceWindow *)&video_head)->SurfaceWindow::show();
     wnd_flush_paint();
@@ -7007,6 +7053,23 @@ void __cdecl council_on_advisor_button(uptr button_id)
   council_trace("click", (int)button_id, -1, -1);
   council_state.video_busy = 1;
   snd_wave_stop_all();
+#ifdef __wasm__
+  if(council_text_only){
+    if(button_id==0xca){
+      self->window.end_modal_loop();
+    }else if(button_id<5&&self->council_active_2==0){
+      self->speech_advisor_index=0;
+      if(self->load_speech(button_id)){
+        for(int i=0;i<3 && (int)self->speech_line_advisors[i]>=0;i++){
+          self->speech_advisor_index=i;
+          self->draw_speech(i==0?0:1);
+        }
+      }
+    }
+    council_state.video_busy=0;
+    wnd_flush_paint();return;
+  }
+#endif
   self->video.pause();
   if (button_id == 0xca) {
     self->draw_speech(0xffffffff);

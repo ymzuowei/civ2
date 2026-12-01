@@ -980,6 +980,25 @@ void __cdecl intro_play_opening_video(void)
   ON_SCOPE_EXIT(dll.free());
   gfx_get_screen_rect(&screen_rect2);
   intro.video_player = &player;
+#ifdef __wasm__
+  /* Independent, verified browser opening: no original AVI or CIV2ART
+     discovery is necessary. The host can return failure (0), completed (1)
+     or explicit skip (2). Never fall back to an original movie in this mode. */
+  const char *standalone_opening = getenv("CIV2_T015_STANDALONE_OPENING");
+  if (standalone_opening && standalone_opening[0] == '1' && !standalone_opening[1] &&
+      game.multiplayer <= 2) {
+    int outcome = 0;
+    if (!(browser_skip_intro && browser_skip_intro[0] == '1' && !browser_skip_intro[1]))
+      outcome = host_opening_video();
+    player.palette.new_version();
+    intro.video_player = 0;
+    if (outcome == 1) {
+      intro.theme_started = 1;
+      snd_play_effect(SND_MENULOOP,0,1,0);
+    }
+    return;
+  }
+#endif
   str_clear((char *)path);
   str_append((char *)path,(const char *)&str_civ2_civ2art_dll);
   found = file_resolve_path((const char *)path);

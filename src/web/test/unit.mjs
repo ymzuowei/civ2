@@ -905,3 +905,5 @@ await import('./hdpack_production.mjs');
 await import('./hdpack_compaction.mjs');
 
 await import('./hosted_install.mjs');
+
+await import('./standalone_media.mjs');

@@ -45,6 +45,8 @@ try{
     assert.equal((await player.frame(0)).rgba[0],1);
     assert.deepEqual(requests,[[0,1],[0,1]]);
     assert.equal(closed,1);
+    assert.equal(await player.open('WONDER03'),null); /* exact known non-converted fallback */
+    assert.equal(await player.open('COUNCIL1'),false); /* converted family: no legacy fallback */
     player.close();assert.equal(player.audio(0,dst),false);assert.equal(await player.frame(0),null);
     player.dispose();
     for(const bad of [{...row,id:'../../COUNCIL0'},{...row,clock:{...clock,slotToPicture:[0,0,1]}},

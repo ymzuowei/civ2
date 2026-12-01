@@ -8,6 +8,7 @@ const sha=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const int=(n,a,b)=>Number.isSafeInteger(n)&&n>=a&&n<=b;
 const check=(v,code)=>{if(!v)throw Error(code);};
 const idOK=id=>/^(?:COUNCIL[012]|ANARCHY[012]|WONDER(?:0[0-9]|1[0-9]|2[0-7])|LAUNCH|WINWIN)$/.test(id);
+const LEGACY_FALLBACK_IDS=new Set(['WONDER03','WONDER12','WONDER26']);
 async function read(file,start,bytes){
     check(int(start,0,file.size-1)&&int(bytes,1,Math.min(MAX,file.size-start)),'MODERN_RANGE');
     const data=new Uint8Array(await file.slice(start,start+bytes).arrayBuffer());
@@ -82,13 +83,14 @@ export function createIndependentPlayer(directory,{makeRange=createCouncilRange,
             close();const token=epoch;
             try{
                 const c=await directory.load(id);
-                if(token!==epoch||!c)return null;
+                if(token!==epoch)return false;
+                if(!c)return LEGACY_FALLBACK_IDS.has(id)?null:false;
                 canvas=makeCanvas();canvas.width=c.config.codedWidth;canvas.height=c.config.codedHeight;
                 ctx=canvas.getContext('2d',{willReadFrequently:true});check(ctx,'MODERN_CANVAS');
                 clip=c;const a=c.audio;
                 return [canvas.width,canvas.height,c.clock.scale,c.clock.rate,c.clock.slotToPicture.length,
                     ...(a.mode==='pcm'?[a.channels,a.sampleRate,a.bits,a.scale,a.rate,a.frames,a.bytes]:[0,0,0,0,0,0,0])];
-            }catch{if(token===epoch)close();return null;}
+            }catch{if(token===epoch)close();return false;}
         },
         audio(offset,dst){
             if(!clip?.pcm||!int(offset,0,clip.pcm.length)||dst.length>clip.pcm.length-offset)return false;

@@ -104,7 +104,11 @@ static HRESULT modern_open(PAVIFILE *pf,const char *id)
 {
     uint32_t v[12]={0};
     AviFile *a;Stream *s;BITMAPINFOHEADER *bi;
-    if(modern_owner||media_trial_owner||host_modern_open(id,v)!=1) return AVIERR_FILEOPEN;
+    int status;
+    if(modern_owner||media_trial_owner) return AVIERR_FILEOPEN;
+    status=host_modern_open(id,v);
+    if(status==2) return AVIERR_NODATA; /* known non-converted clip: legacy only */
+    if(status!=1) return AVIERR_FILEOPEN;
     if(!v[0]||v[0]>1024||!v[1]||v[1]>768||!v[2]||v[2]>v[3]||
        (uint64_t)v[3]>(uint64_t)v[2]*120||v[3]>1000000000u||!v[4]||v[4]>36000||
        (v[5]&&((v[5]!=1&&v[5]!=2)||v[6]<4000||v[6]>48000||
@@ -231,7 +235,12 @@ HRESULT WINAPI AVIFileOpenA(PAVIFILE *pf, LPCSTR name, UINT mode, LPCLSID handle
     *pf = 0;
 #ifdef __wasm__
     char modern_id[16];
-    if(modern_name(name,modern_id)) return modern_open(pf,modern_id);
+    if(modern_name(name,modern_id)){
+        HRESULT modern_result=modern_open(pf,modern_id);
+        if(modern_result!=AVIERR_NODATA) return modern_result;
+        /* Only the explicitly classified, not-yet-converted exceptions may
+           reach the original file parser. Missing/bad converted media fails closed. */
+    }
 #endif
     plat_host_path(name, host, sizeof host, 0);
     f = fopen(host, "rb");

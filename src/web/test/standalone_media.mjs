@@ -54,6 +54,8 @@ try{
     const [badFile,badPin]=companion({...row,audio:{...audio,sha256:'f'.repeat(64)}});
     const bad=await readIndependentDirectory(video,badFile,badPin,{subtle:webcrypto.subtle});
     await assert.rejects(bad.load('COUNCIL0'),/MODERN_DIGEST/);bad.dispose();
+    const [fastFile,fastPin]=companion({...row,clock:{...clock,rate:121}});
+    await assert.rejects(readIndependentDirectory(video,fastFile,fastPin,{subtle:webcrypto.subtle}),/MODERN_CLOCK/);
 }finally{if(originalDecoder===undefined)delete globalThis.VideoDecoder;else globalThis.VideoDecoder=originalDecoder;}
 {
     const pin={sha:'a'.repeat(64),size:64},bytes=new Uint8Array([5,6]);
@@ -68,7 +70,3 @@ try{
 }
 console.log('CIV2_T015_INDEPENDENT_MEDIA_PLAYER=PASS');
 
-{
-    const [f,p]=companion({...row,clock:{...clock,rate:121}});
-    await assert.rejects(readIndependentDirectory(video,f,p,{subtle:webcrypto.subtle}),/MODERN_CLOCK/);
-}

@@ -64,7 +64,7 @@ try{
     const hostedRow={...row,audio:{mode:'verified-silent'}};
     const hostedHeader=encode.encode(JSON.stringify({schema:1,scope:'STANDALONE_NATIVE_EVENTS',
         videoPack:{sha256:hostedVideoPin.sha,bytes:hostedVideoPin.size},clips:[hostedRow]}));
-    const hostedPrefix=new Uint8Array(12);hostedPrefix.set(encode.encode('CIV2A01\\n'));
+    const hostedPrefix=new Uint8Array(12);hostedPrefix.set(encode.encode('CIV2A01\n'));
     new DataView(hostedPrefix.buffer).setUint32(8,hostedHeader.length,true);
     const hostedBlob=new Blob([hostedPrefix,hostedHeader]);
     const hostedAudioPin={sha:'d'.repeat(64),size:hostedBlob.size};

@@ -62,5 +62,44 @@ class AviSourceSyntax(unittest.TestCase):
                 "Real sound.cpp failed C++ syntax check:\n" + proc.stderr[-7500:])
 
 
+    def test_t015_independent_media_wasm_branches_parse_under_host_cpp(self):
+        cxx = shutil.which("g++") or shutil.which("clang++")
+        if not cxx:
+            self.skipTest("host C++ compiler unavailable; owner WASM compile still required")
+        sys.path.insert(0, str(ROOT / "tools"))
+        import build_native
+
+        with tempfile.TemporaryDirectory(prefix="civ2-t015-wasm-cxx-") as tmp:
+            gen = Path(tmp) / "gen"
+            gen.mkdir()
+            build_native.GEN = str(gen)
+            build_native.gen_thunks(build_native.functions())
+            sources = (
+                ROOT / "src/platform/video.c",
+                ROOT / "src/auto/reports.cpp",
+                ROOT / "src/auto/city_view.cpp",
+                ROOT / "src/auto/spaceship.cpp",
+            )
+            for source in sources:
+                cmd = [
+                    cxx, "-x", "c++", "-std=gnu++17", "-fsyntax-only",
+                    *(["-fpermissive"] if Path(cxx).name.startswith("g++") else []),
+                    "-fno-exceptions", "-fno-rtti", "-fno-inline",
+                    "-fno-strict-aliasing", "-fwrapv", "-fno-delete-null-pointer-checks",
+                    "-Dstatic_assert(...)=", "-w", "-include", "native.h",
+                    "-I", str(ROOT / "src/include"),
+                    "-I", str(ROOT / "src/auto"),
+                    "-I", str(ROOT / "tools"),
+                    "-I", str(gen),
+                    "-DCIV2_NATIVE", "-DCIV2_LOWMEM", "-D__wasm__",
+                    str(source),
+                ]
+                proc = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True, check=False)
+                self.assertEqual(proc.returncode, 0,
+                    f"Independent multimedia WASM branch failed C++ syntax check ({source.name}):\n" +
+                    proc.stderr[-9000:])
+        print("CIV2_T015_INDEPENDENT_MEDIA_NATIVE_SYNTAX=PASS")
+
+
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0]], verbosity=2)

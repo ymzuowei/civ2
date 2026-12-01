@@ -193,6 +193,7 @@ export async function runGame(opts) {
     councilTrial=createCouncilNativeTrial(opts.councilClip||null,{onChange:councilStats,render:opts.councilRender===true});
     opts.councilClip=null;
     const closeCouncil=()=>{councilTrial.close();councilStats();};
+    const modern=opts.independentMedia||null;
     councilStats();
     const memoryTrace = !!opts.memoryTrace;
     const perfTrace = !!opts.perfTrace;
@@ -573,7 +574,11 @@ export async function runGame(opts) {
     // -- the module's imports
     const host = {
         host_init: () => 1,
-        host_quit: closeCouncil,
+        host_quit: ()=>{closeCouncil();modern?.close();},
+        host_modern_close: ()=>modern?.close(),
+        host_modern_audio: (offset,ptr,len)=>{
+            try{return modern?.audio(offset>>>0,wasm32Bytes(memory,ptr,len))?1:0;}catch{return 0;}
+        },
         host_council_close: closeCouncil,
         host_council_take: (frame,width,height,ptr,len) => {
             try{return councilTrial.take(frame>>>0,width>>>0,height>>>0,wasm32Bytes(memory,ptr,len))?1:0;}
@@ -855,6 +860,25 @@ export async function runGame(opts) {
         while (performance.now() < end);
     };
     const blocking = {
+        host_modern_open: (id,ptr)=>{
+            if(!modern)return 0;
+            try{
+                const name=cstr(id);
+                return modern.open(name).then(info=>()=> {
+                    if(!info)return 0;
+                    try{wasm32Words(memory,ptr,info.length*4).set(info);return 1;}
+                    catch{modern.close();return 0;}
+                },()=>()=>0);
+            }catch{return 0;}
+        },
+        host_modern_frame: (frame,ptr,len)=>{
+            if(!modern)return 0;
+            return modern.frame(frame>>>0).then(result=>()=> {
+                if(result?.empty)return 2;
+                if(!result?.rgba||result.rgba.byteLength!==(len>>>0))return 0;
+                try{wasm32Bytes(memory,ptr,len).set(result.rgba);return 1;}catch{return 0;}
+            },()=>()=>0);
+        },
         host_council_open: (ptr, len) => {
             if (!councilTrial.available()) return 0;
             try {
@@ -994,7 +1018,7 @@ export async function runGame(opts) {
         exports.asyncify_start_rewind(asyncData);
     }
     } finally {
-        councilTrial.dispose();councilStats();
+        councilTrial.dispose();councilStats();modern?.dispose();
     }
     host.host_music_stop();
     unsubscribeVolume();

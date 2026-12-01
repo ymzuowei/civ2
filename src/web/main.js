@@ -917,11 +917,10 @@ async function play(store) {
     // Do not change T025 legacy/modern mode for a fully imported game.
     // An explicit standalone request ignores any imported opening AVI.
     const standaloneRequested = !window.civ2Test && ['localhost','127.0.0.1'].includes(location.hostname)
-        && query.get('media')!=='original' && !skipBrowserOpening(location.search)
-        && (query.get('media')==='standalone'||!openingVideoPresent(entries))
+        && query.get('media')!=='original' && query.get('openingStandalone')==='1'
         && !['openingNative','councilShadow','councilEra','councilRender','councilStateOnly','mediaPack'].some(k=>query.has(k));
     let standalonePair=null;
-    if(standaloneRequested){
+    if(standaloneRequested&&!skipBrowserOpening(location.search)){
         let range=null;
         try{
             range=await openLocalRangePack({standaloneLocal:true,timeoutMs:30000});
@@ -981,8 +980,8 @@ async function play(store) {
     const automaticMedia = !window.civ2Test && (remoteMedia || ['localhost','127.0.0.1'].includes(location.hostname))
         && query.get('media') !== 'original'
         && !['openingNative','councilShadow','councilEra','councilRender','councilStateOnly','mediaPack'].some(k=>query.has(k));
-    const packSource = automaticMedia ? chooseOpeningSource(entries) : null;
-    const openingSource = (automaticMedia || query.get('openingNative') === '1') && introNeedsGesture && introAudio && !window.civ2Test
+    const packSource = automaticMedia && !standaloneRequested ? chooseOpeningSource(entries) : null;
+    const openingSource = !standaloneRequested && (automaticMedia || query.get('openingNative') === '1') && introNeedsGesture && introAudio && !window.civ2Test
         ? chooseOpeningSource(entries) : null;
     if (openingSource && !standaloneRequested) env.CIV2_T025_OPENING_NATIVE = '1';
     // Even if preparation failed, do not depend on original AVI in explicit

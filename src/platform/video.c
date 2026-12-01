@@ -106,7 +106,7 @@ static HRESULT modern_open(PAVIFILE *pf,const char *id)
     AviFile *a;Stream *s;BITMAPINFOHEADER *bi;
     if(modern_owner||media_trial_owner||host_modern_open(id,v)!=1) return AVIERR_FILEOPEN;
     if(!v[0]||v[0]>1024||!v[1]||v[1]>768||!v[2]||v[2]>v[3]||
-       v[3]>1000000000u||!v[4]||v[4]>36000||
+       (uint64_t)v[3]>(uint64_t)v[2]*120||v[3]>1000000000u||!v[4]||v[4]>36000||
        (v[5]&&((v[5]!=1&&v[5]!=2)||v[6]<4000||v[6]>48000||
                (v[7]!=8&&v[7]!=16)||!v[8]||!v[9]||
                (uint64_t)v[8]*v[6]!=v[9]||!v[10]||
@@ -120,6 +120,7 @@ static HRESULT modern_open(PAVIFILE *pf,const char *id)
     s=&a->streams[0];s->n=(int)v[4];
     put32(s->strh,FCC('v','i','d','s'));put32(s->strh+4,MODERN_FCC);
     put32(s->strh+20,v[2]);put32(s->strh+24,v[3]);put32(s->strh+32,v[4]);put32(s->strh+36,4);
+    put16(s->strh+52,(WORD)v[0]);put16(s->strh+54,(WORD)v[1]);
     s->fmt_size=40;s->fmt=calloc(1,40);
     if(!s->fmt)goto failed;
     bi=(BITMAPINFOHEADER *)s->fmt;bi->biSize=40;bi->biWidth=v[0];bi->biHeight=v[1];

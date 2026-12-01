@@ -5193,6 +5193,7 @@ i32 EndgameMovieWindow::arrival_movie_wnd_create(int civ)
         if (open_err == -0x7ffbfeac) {
           popup_game((const char *)&str_vfwnotregistered_3);
         }
+        movie_dll.dll_handle_free();
         result = 0;
       }
     }
@@ -6584,6 +6585,8 @@ i32 CouncilWindow::init(u32 civ,int cheat_mode)
           council_text_only=true;
           /* Keep usable advice for normal Council; anarchy has no advice
              buttons, but still opens a closable modal. */
+          this->speech_advisor_index=0;
+          this->draw_speech(0);
           result=1;
         }else
 #endif

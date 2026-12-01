@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {chooseCouncilSource,verifyCouncilShadowPair,readLocalMediaPack,readLazyMediaPack,openLocalRangePack,hostedMediaPin,readStandaloneOpening,STANDALONE_LOCAL_PACK} from '../council_local_pair.js';
+import {chooseCouncilSource,verifyCouncilShadowPair,readLocalMediaPack,readLazyMediaPack,openLocalRangePack,hostedMediaPin,hostedAudioPin,readStandaloneOpening,STANDALONE_LOCAL_PACK} from '../council_local_pair.js';
 const source=new Uint8Array([1,2]),payload=new Uint8Array([3,4]),sha='0'.repeat(64);
 const manifest={scope:'OWNER_LOCAL_COUNCIL0_SHADOW_ONLY',schema:1,sourceBytes:2,derivedBytes:2,
     sourceSha256:sha,derivedSha256:sha,table:{nativeStart:0,samples:[{ptsUs:0,durationUs:66667,offset:0,size:2,key:true}]},
@@ -172,4 +172,51 @@ console.log('CIV2_T025_COUNCIL_LOCAL_PAIR_SOURCE=PASS');
     bad.dispose();
     await assert.rejects(openLocalRangePack({standaloneLocal:true,hosted:STANDALONE_LOCAL_PACK,fetcher}),/STANDALONE_LOCAL_ONLY/);
 }
+
+{
+    const sha='b'.repeat(64),size=64;
+    const doc={querySelectorAll:name=>name==='meta[name="civ2-hosted-media"]'?
+        [{content:sha+':64'}]:name==='meta[name="civ2-hosted-audio"]'?[{content:sha+':64'}]:[]};
+    assert.deepEqual(hostedMediaPin(doc,'https://demo.example'),{sha,size});
+    assert.deepEqual(hostedAudioPin(doc,'https://demo.example'),{sha,size});
+    assert.equal(hostedAudioPin(doc,'http://demo.example'),null);
+    assert.equal(hostedAudioPin({querySelectorAll:()=>[]},'https://demo.example'),null);
+    assert.equal(hostedAudioPin({querySelectorAll:()=>[{content:sha+':64'},{content:sha+':64'}]},'https://demo.example'),null);
+    const bytes=new Uint8Array([9,8,7,6]),calls=[];
+    const fetcher=async(url,o)=>{
+        assert.equal(url,'/__civ2_hosted/v1/media-audio/'+sha);
+        assert.equal(o.credentials,'same-origin');assert.equal(o.redirect,'error');
+        assert.equal(o.headers['X-Civ2-Local-Media'],undefined);calls.push(o.method);
+        const headers={'X-Civ2-Media-Schema':'4','X-Civ2-Media-SHA256':sha};
+        if(o.method==='HEAD')return new Response(null,{headers:{...headers,'Content-Length':String(size)}});
+        assert.equal(o.headers.Range,'bytes=12-15');
+        return new Response(bytes,{status:206,headers:{...headers,'Content-Length':'4','Content-Range':'bytes 12-15/64'}});
+    };
+    const file=await openLocalRangePack({hostedAudio:{sha,size},fetcher});
+    assert.equal(file.verifiedMediaSha,sha);
+    assert.deepEqual(new Uint8Array(await file.slice(12,16).arrayBuffer()),bytes);
+    assert.deepEqual(calls,['HEAD','GET']);file.dispose();
+    await assert.rejects(openLocalRangePack({hostedAudio:{sha,size:65},fetcher}),/HOSTED_AUDIO_PIN/);
+    await assert.rejects(openLocalRangePack({standaloneLocal:true,hostedAudio:{sha,size},fetcher}),/STANDALONE_LOCAL_ONLY/);
+}
+{
+    const sha='c'.repeat(64),size=64;
+    const h=new TextEncoder().encode(JSON.stringify({schema:3,opening:{
+        schema:1,scope:'OWNER_LOCAL_OPENING_ONLY',derived_sha256:'0'.repeat(64),
+        derived_bytes:payload.length,duration_s:92}}));
+    const prefix=new Uint8Array(12);prefix.set(new TextEncoder().encode('CIV2M03\\n'));
+    new DataView(prefix.buffer).setUint32(8,h.length,true);
+    const blob=new Blob([prefix,h,payload]),headers={'X-Civ2-Media-Schema':'3','X-Civ2-Media-SHA256':sha};
+    const fetcher=async(url,o)=>{
+        assert.equal(url,'/__civ2_hosted/v1/media/'+sha);
+        if(o.method==='HEAD')return new Response(null,{headers:{...headers,'Content-Length':String(size)}});
+        const m=/^bytes=(\\d+)-(\\d+)$/.exec(o.headers.Range),first=+m[1],last=+m[2];
+        return new Response(blob.slice(first,last+1),{status:206,headers:{...headers,
+            'Content-Length':String(last-first+1),'Content-Range':'bytes '+first+'-'+last+'/'+size}});
+    };
+    const file=await openLocalRangePack({hosted:{sha,size},fetcher});
+    const result=await readStandaloneOpening(file,{...options,videoPin:{sha,size}});
+    assert.equal(result.duration,92);file.dispose();
+}
+
 console.log('CIV2_T015_STANDALONE_OPENING_PACK=PASS');

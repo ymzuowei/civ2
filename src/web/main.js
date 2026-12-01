@@ -1002,7 +1002,7 @@ async function play(store) {
     // Even if preparation failed, do not depend on original AVI in explicit
     // standalone mode; native will continue safely if the callback is absent.
     if(standaloneRequested)env.CIV2_T015_STANDALONE_OPENING='1';
-    if(independentMedia)env.CIV2_T015_INDEPENDENT_MEDIA='1';
+    if(standaloneRequested&&query.get('mediaStandalone')==='1')env.CIV2_T015_INDEPENDENT_MEDIA='1';
     const introDiagnose = new URLSearchParams(location.search).get('intro') === 'diagnose';
     const councilTrace = new URLSearchParams(location.search).get('councilTrace') === '1';
     const memoryTrace = new URLSearchParams(location.search).get('memoryTrace') === '1';

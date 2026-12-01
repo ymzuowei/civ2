@@ -6586,7 +6586,6 @@ i32 CouncilWindow::init(u32 civ,int cheat_mode)
           /* Keep usable advice for normal Council; anarchy has no advice
              buttons, but still opens a closable modal. */
           this->speech_advisor_index=0;
-          this->draw_speech(0);
           result=1;
         }else
 #endif
@@ -6619,6 +6618,12 @@ void CouncilWindow::run_modal()
   dialog.show_modal(0);
   this->SurfaceWindow::show();
   wnd_flush_paint();
+#ifdef __wasm__
+  if(council_text_only && council_active_2==0){
+    this->speech_advisor_index=0;
+    this->draw_speech(0);
+  }
+#endif
   if (council_active_2 != 0
 #ifdef __wasm__
       && !council_text_only

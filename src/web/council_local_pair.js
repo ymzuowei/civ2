@@ -160,13 +160,19 @@ export async function readLazyMediaPack(file,openingSource,{subtle=globalThis.cr
 
 // Same bounded slice interface as File. No whole-pack fetch, redirect, disk cache or
 // remote URL. The loopback server exposes only an explicitly verified local pack.
-export function hostedMediaPin(doc,origin){
+function hostedPin(doc,origin,name,maxBytes){
     if(!/^https:\/\/[^/]+$/.test(origin))return null;
-    const tags=doc.querySelectorAll('meta[name="civ2-hosted-media"]');
+    const tags=doc.querySelectorAll('meta[name="'+name+'"]');
     const m=tags.length===1&&/^([a-f0-9]{64}):([1-9][0-9]{0,9})$/.exec(tags[0].content);
     if(!m)return null;
     const size=Number(m[2]);
-    return size>=13&&size<=12+8*META+1024*1024*1024?{sha:m[1],size}:null;
+    return size>=13&&size<=maxBytes?{sha:m[1],size}:null;
+}
+export function hostedMediaPin(doc,origin){
+    return hostedPin(doc,origin,'civ2-hosted-media',12+8*META+1024*1024*1024);
+}
+export function hostedAudioPin(doc,origin){
+    return hostedPin(doc,origin,'civ2-hosted-audio',12+8*META+512*1024*1024);
 }
 // The local provider verifies this exact owner-approved immutable V3 pack.
 // No public hosted use is enabled by this candidate.

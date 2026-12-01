@@ -86,6 +86,7 @@ static void put32(unsigned char *p, DWORD n)
 { p[0]=(unsigned char)n;p[1]=(unsigned char)(n>>8);p[2]=(unsigned char)(n>>16);p[3]=(unsigned char)(n>>24); }
 static void put16(unsigned char *p, WORD n)
 { p[0]=(unsigned char)n;p[1]=(unsigned char)(n>>8); }
+static int trial_extra_name(const char *base);
 static int modern_name(const char *name,char id[16])
 {
     const char *base=name,*p;
@@ -95,7 +96,7 @@ static int modern_name(const char *name,char id[16])
     n=strlen(base);
     if(n<5||n-4>=16||strcasecmp(base+n-4,".AVI")) return 0;
     if(strcasecmp(base,"COUNCIL0.AVI")&&strcasecmp(base,"COUNCIL1.AVI")&&strcasecmp(base,"COUNCIL2.AVI")&&
-       strcasecmp(base,"ANARCHY0.AVI")&&strcasecmp(base,"ANARCHY1.AVI")&&strcasecmp(base,"ANARCHY2.AVI")) return 0;
+       !trial_extra_name(base)) return 0;
     for(i=0;i<n-4;i++) id[i]=(char)toupper((unsigned char)base[i]);
     id[n-4]=0;return 1;
 }

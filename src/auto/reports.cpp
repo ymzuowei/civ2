@@ -5143,6 +5143,10 @@ i32 EndgameMovieWindow::arrival_movie_wnd_create(int civ)
   file_require_cdrom((const char *)&str_civ2_civ2_exe);
   str_clear((char *)avi_path);
   str_append((char *)avi_path,(const char *)&str_civ2_video_winwin_avi);
+#ifdef __wasm__
+  if(getenv("CIV2_T015_INDEPENDENT_MEDIA")) found=1;
+  else
+#endif
   found = file_resolve_path((const char *)avi_path);
   if (found == 0) {
     result = 0;

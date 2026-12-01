@@ -4,7 +4,7 @@
 import {MemFS} from './wasi.js';
 import {GRAPHICS_PREFERENCE_KEY, resolveGraphicsPreference, graphicsFromQuery, hdArg} from './graphics_choice.js';
 import {runGame} from './host.js';
-import {chooseCouncilSource, chooseLocalCouncilShadow, chooseLocalMediaPack, openLocalRangePack, readLazyMediaPack, hostedMediaPin, readStandaloneOpening} from './council_local_pair.js';
+import {chooseCouncilSource, chooseLocalCouncilShadow, chooseLocalMediaPack, openLocalRangePack, readLazyMediaPack, hostedMediaPin, hostedAudioPin, readStandaloneOpening} from './council_local_pair.js';
 import {chooseOpeningSource, playNativeOpening} from './opening_native.js';
 import {readIndependentDirectory,createIndependentPlayer} from './standalone_media.js';
 import {createAudioVolume, audioLabels} from './audio_volume.js';
@@ -914,32 +914,47 @@ async function play(store) {
     // Unlike native desktop, Web HD may play the owned opening when present:
     // it explicitly opts in below, after the browser audio gesture gate.
     const hdArtAvailable = hd && !!window.civ2Hd?.packBytes;
-    // Candidate independent opening uses the verified local V3 range service.
-    // Do not change T025 legacy/modern mode for a fully imported game.
-    // An explicit standalone request ignores any imported opening AVI.
-    const standaloneRequested = !window.civ2Test && ['localhost','127.0.0.1'].includes(location.hostname)
-        && query.get('media')!=='original' && (query.get('openingStandalone')==='1'||query.get('mediaStandalone')==='1')
-        && !['openingNative','councilShadow','councilEra','councilRender','councilStateOnly','mediaPack'].some(k=>query.has(k));
+    // The authenticated Worker supplies both immutable pins only to an
+    // authorized HTTPS session. That trusted contract, not a query string or
+    // original AVI entry, selects standalone playback on the Public Demo.
+    const remoteMedia = hostedMediaPin(document,location.origin);
+    const remoteAudio = hostedAudioPin(document,location.origin);
+    const hostedStandalone = !!remoteMedia;
+    // Local loopback remains an explicit owner-only test path.
+    const localStandalone = !hostedStandalone && !window.civ2Test &&
+        ['localhost','127.0.0.1'].includes(location.hostname) && query.get('media')!=='original' &&
+        (query.get('openingStandalone')==='1'||query.get('mediaStandalone')==='1') &&
+        !['openingNative','councilShadow','councilEra','councilRender','councilStateOnly','mediaPack'].some(k=>query.has(k));
+    const standaloneRequested = hostedStandalone || localStandalone;
     let standalonePair=null;
     if(standaloneRequested&&!skipBrowserOpening(location.search)){
         let range=null;
         try{
-            range=await openLocalRangePack({standaloneLocal:true,timeoutMs:30000});
-            standalonePair=await readStandaloneOpening(range);
+            range=await openLocalRangePack(hostedStandalone?
+                {hosted:remoteMedia,timeoutMs:30000}:{standaloneLocal:true,timeoutMs:30000});
+            standalonePair=await readStandaloneOpening(range,hostedStandalone?{videoPin:remoteMedia}:{});
             window.civ2StandaloneOpening={state:'VERIFIED'};
         }catch(e){window.civ2StandaloneOpening={state:'UNAVAILABLE'};console.warn('Standalone opening:',e.message);}
         finally{range?.dispose();}
     }
     let independentMedia=null;
-    if(standaloneRequested&&query.get('mediaStandalone')==='1'){
+    if(standaloneRequested&&(hostedStandalone||query.get('mediaStandalone')==='1')){
         let video=null,audio=null;
         try{
-            const m=/^([a-f0-9]{64}):([1-9][0-9]{0,9})$/.exec(query.get('mediaAudio')||'');
-            if(!m)throw Error('MODERN_AUDIO_PIN');
-            const pin={sha:m[1],size:Number(m[2])};
-            video=await openLocalRangePack({standaloneLocal:true,timeoutMs:30000});
-            audio=await openLocalRangePack({standaloneAudio:pin,timeoutMs:30000});
-            independentMedia=createIndependentPlayer(await readIndependentDirectory(video,audio,pin));
+            let pin,videoPin;
+            if(hostedStandalone){
+                if(!remoteAudio)throw Error('HOSTED_AUDIO_PIN_MISSING');
+                pin=remoteAudio;videoPin=remoteMedia;
+                video=await openLocalRangePack({hosted:remoteMedia,timeoutMs:30000});
+                audio=await openLocalRangePack({hostedAudio:remoteAudio,timeoutMs:30000});
+            }else{
+                const m=/^([a-f0-9]{64}):([1-9][0-9]{0,9})$/.exec(query.get('mediaAudio')||'');
+                if(!m)throw Error('MODERN_AUDIO_PIN');
+                pin={sha:m[1],size:Number(m[2])};
+                video=await openLocalRangePack({standaloneLocal:true,timeoutMs:30000});
+                audio=await openLocalRangePack({standaloneAudio:pin,timeoutMs:30000});
+            }
+            independentMedia=createIndependentPlayer(await readIndependentDirectory(video,audio,pin,{videoPin}));
             window.civ2StandaloneMedia={state:'VERIFIED_DIRECTORY'};
         }catch(e){video?.dispose();audio?.dispose();window.civ2StandaloneMedia={state:'UNAVAILABLE'};
             console.warn('Standalone media:',e.message);}
@@ -989,12 +1004,12 @@ async function play(store) {
     // set this for missing media or explicit ?intro=skip.
     if (hdMovieOptIn)
         env.CIV2_BROWSER_HD_OPENING = '1';
-    // Normal local launch automatically uses an explicitly configured verified pack.
-    // Historical diagnostic flags still select the original manual A/B workflow.
-    const remoteMedia = hostedMediaPin(document,location.origin);
-    const automaticMedia = !window.civ2Test && (remoteMedia || ['localhost','127.0.0.1'].includes(location.hostname))
-        && query.get('media') !== 'original'
-        && !['openingNative','councilShadow','councilEra','councilRender','councilStateOnly','mediaPack'].some(k=>query.has(k));
+    // Legacy T025 source-AVI-keyed shadow path remains available only when
+    // the authenticated Worker has not selected the independent dual-pin mode.
+    const automaticMedia = !standaloneRequested && !window.civ2Test &&
+        (remoteMedia || ['localhost','127.0.0.1'].includes(location.hostname)) &&
+        query.get('media') !== 'original' &&
+        !['openingNative','councilShadow','councilEra','councilRender','councilStateOnly','mediaPack'].some(k=>query.has(k));
     const packSource = automaticMedia && !standaloneRequested ? chooseOpeningSource(entries) : null;
     const openingSource = !standaloneRequested && (automaticMedia || query.get('openingNative') === '1') && introNeedsGesture && introAudio && !window.civ2Test
         ? chooseOpeningSource(entries) : null;
@@ -1002,7 +1017,7 @@ async function play(store) {
     // Even if preparation failed, do not depend on original AVI in explicit
     // standalone mode; native will continue safely if the callback is absent.
     if(standaloneRequested)env.CIV2_T015_STANDALONE_OPENING='1';
-    if(standaloneRequested&&query.get('mediaStandalone')==='1')env.CIV2_T015_INDEPENDENT_MEDIA='1';
+    if(standaloneRequested&&(hostedStandalone||query.get('mediaStandalone')==='1'))env.CIV2_T015_INDEPENDENT_MEDIA='1';
     const introDiagnose = new URLSearchParams(location.search).get('intro') === 'diagnose';
     const councilTrace = new URLSearchParams(location.search).get('councilTrace') === '1';
     const memoryTrace = new URLSearchParams(location.search).get('memoryTrace') === '1';
@@ -1028,7 +1043,7 @@ async function play(store) {
         // simply preserves the original game path, including intro=skip.
         if(standaloneRequested){
             // Opening only: Council and remaining AVI events are NOT migrated.
-            window.civ2MediaMode=independentMedia?'standalone-events-candidate':'standalone-opening-only';
+            window.civ2MediaMode=independentMedia?'standalone-events':hostedStandalone?'standalone-events-unavailable':'standalone-opening-only';
         }
         else if(automaticMedia){
             bundled=true;

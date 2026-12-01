@@ -19,9 +19,11 @@ async function verified(file,start,a,subtle){
     const digest=Array.from(new Uint8Array(await subtle.digest('SHA-256',data)),b=>b.toString(16).padStart(2,'0')).join('');
     check(digest===a.sha256,'MODERN_DIGEST');return data;
 }
-export async function readIndependentDirectory(video,companion,pin,{subtle=globalThis.crypto?.subtle}={}){
-    check(subtle&&video?.verifiedLocalSha===STANDALONE_LOCAL_PACK.sha&&video.size===STANDALONE_LOCAL_PACK.size&&
-        sha(pin?.sha)&&companion?.verifiedLocalSha===pin.sha&&companion.size===pin.size&&
+export async function readIndependentDirectory(video,companion,pin,{subtle=globalThis.crypto?.subtle,videoPin=STANDALONE_LOCAL_PACK}={}){
+    const videoSha=video?.verifiedMediaSha??video?.verifiedLocalSha;
+    const companionSha=companion?.verifiedMediaSha??companion?.verifiedLocalSha;
+    check(subtle&&videoPin&&videoSha===videoPin.sha&&video.size===videoPin.size&&
+        sha(pin?.sha)&&companionSha===pin.sha&&companion.size===pin.size&&
         int(pin.size,13,12+HEADER+512*1024*1024),'MODERN_PACK_PIN');
     const p=await read(companion,0,12);
     check(new TextDecoder().decode(p.subarray(0,8))==='CIV2A01\n','MODERN_MAGIC');
@@ -29,7 +31,7 @@ export async function readIndependentDirectory(video,companion,pin,{subtle=globa
     check(int(n,1,HEADER)&&12+n<=companion.size,'MODERN_HEADER');
     const head=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await read(companion,12,n)));
     check(head.schema===1&&head.scope==='STANDALONE_NATIVE_EVENTS'&&
-        head.videoPack?.sha256===video.verifiedLocalSha&&head.videoPack.bytes===video.size&&
+        head.videoPack?.sha256===videoPin.sha&&head.videoPack.bytes===video.size&&
         Array.isArray(head.clips)&&int(head.clips.length,1,36),'MODERN_DIRECTORY');
     const rows=new Map();let audioEnd=0,videoEnd=0;
     for(const row of head.clips){

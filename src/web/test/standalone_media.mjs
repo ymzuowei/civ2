@@ -58,6 +58,22 @@ try{
     await assert.rejects(bad.load('COUNCIL0'),/MODERN_DIGEST/);bad.dispose();
     const [fastFile,fastPin]=companion({...row,clock:{...clock,rate:121}});
     await assert.rejects(readIndependentDirectory(video,fastFile,fastPin,{subtle:webcrypto.subtle}),/MODERN_CLOCK/);
+    // The hosted Public Demo uses Worker-authenticated V3/V4 pins, not local-only constants.
+    const hostedVideoPin={sha:'e'.repeat(64),size:video.size};
+    const hostedVideo={...video,verifiedLocalSha:undefined,verifiedMediaSha:hostedVideoPin.sha};
+    const hostedRow={...row,audio:{mode:'verified-silent'}};
+    const hostedHeader=encode.encode(JSON.stringify({schema:1,scope:'STANDALONE_NATIVE_EVENTS',
+        videoPack:{sha256:hostedVideoPin.sha,bytes:hostedVideoPin.size},clips:[hostedRow]}));
+    const hostedPrefix=new Uint8Array(12);hostedPrefix.set(encode.encode('CIV2A01\\n'));
+    new DataView(hostedPrefix.buffer).setUint32(8,hostedHeader.length,true);
+    const hostedBlob=new Blob([hostedPrefix,hostedHeader]);
+    const hostedAudioPin={sha:'d'.repeat(64),size:hostedBlob.size};
+    const hostedAudio={verifiedMediaSha:hostedAudioPin.sha,size:hostedBlob.size,
+        slice:(a,b)=>hostedBlob.slice(a,b),dispose(){}};
+    const hostedDirectory=await readIndependentDirectory(hostedVideo,hostedAudio,hostedAudioPin,
+        {subtle:webcrypto.subtle,videoPin:hostedVideoPin});
+    assert.equal((await hostedDirectory.load('COUNCIL0')).pcm,null);
+    hostedDirectory.dispose();
 }finally{if(originalDecoder===undefined)delete globalThis.VideoDecoder;else globalThis.VideoDecoder=originalDecoder;}
 {
     const pin={sha:'a'.repeat(64),size:64},bytes=new Uint8Array([5,6]);

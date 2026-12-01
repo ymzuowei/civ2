@@ -6541,6 +6541,12 @@ i32 CouncilWindow::init(u32 civ,int cheat_mode)
     str_append((char *)avi_path,(const char *)&str_civ2_video);
     str_append((char *)avi_path,(const char *)council_text_file);
     str_append((char *)avi_path,(const char *)&str_avi_3);
+#ifdef __wasm__
+    /* Independent media is addressed by the logical clip name at the
+       platform adapter; resolving an obsolete AVI on disk would reject it. */
+    if(getenv("CIV2_T015_INDEPENDENT_MEDIA")) choice=1;
+    else
+#endif
     choice = file_resolve_path((const char *)avi_path);
     if (choice == 0) {
       result = 0;

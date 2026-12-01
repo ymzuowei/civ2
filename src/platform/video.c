@@ -71,11 +71,74 @@ typedef struct {
     int nstreams;
 #ifdef __wasm__
     int council_trial;
+    int modern;
 #endif
 } AviFile;
 #ifdef __wasm__
 /* Only one AVI may own the browser bridge, including nested modal movies. */
 static AviFile *media_trial_owner;
+/* A logical, independent modern clip, not an AVI file. The Win32 stream
+   interface is retained as an in-process compatibility adapter for the
+   original game clock, range playback, sound mixer and callback lifecycle. */
+static AviFile *modern_owner;
+#define MODERN_FCC FCC('C','2','M','4')
+static void put32(unsigned char *p, DWORD n)
+{ p[0]=(unsigned char)n;p[1]=(unsigned char)(n>>8);p[2]=(unsigned char)(n>>16);p[3]=(unsigned char)(n>>24); }
+static void put16(unsigned char *p, WORD n)
+{ p[0]=(unsigned char)n;p[1]=(unsigned char)(n>>8); }
+static int modern_name(const char *name,char id[16])
+{
+    const char *base=name,*p;
+    size_t n,i;
+    if (!getenv("CIV2_T015_INDEPENDENT_MEDIA")) return 0;
+    for(p=name;*p;p++) if(*p=='/'||*p=='\\') base=p+1;
+    n=strlen(base);
+    if(n<5||n-4>=16||strcasecmp(base+n-4,".AVI")) return 0;
+    if(strcasecmp(base,"COUNCIL0.AVI")&&strcasecmp(base,"COUNCIL1.AVI")&&strcasecmp(base,"COUNCIL2.AVI")&&
+       strcasecmp(base,"ANARCHY0.AVI")&&strcasecmp(base,"ANARCHY1.AVI")&&strcasecmp(base,"ANARCHY2.AVI")) return 0;
+    for(i=0;i<n-4;i++) id[i]=(char)toupper((unsigned char)base[i]);
+    id[n-4]=0;return 1;
+}
+static HRESULT modern_open(PAVIFILE *pf,const char *id)
+{
+    uint32_t v[12]={0};
+    AviFile *a;Stream *s;BITMAPINFOHEADER *bi;
+    if(modern_owner||media_trial_owner||host_modern_open(id,v)!=1) return AVIERR_FILEOPEN;
+    if(!v[0]||v[0]>1024||!v[1]||v[1]>768||!v[2]||v[2]>v[3]||
+       v[3]>1000000000u||!v[4]||v[4]>36000||
+       (v[5]&&((v[5]!=1&&v[5]!=2)||v[6]<4000||v[6]>48000||
+               (v[7]!=8&&v[7]!=16)||!v[8]||!v[9]||
+               (uint64_t)v[8]*v[6]!=v[9]||!v[10]||
+               (uint64_t)v[10]*v[5]*v[7]/8!=v[11]||v[11]>128u*1024*1024))||
+       (!v[5]&&(v[6]||v[7]||v[8]||v[9]||v[10]||v[11]))) {
+        host_modern_close();return AVIERR_FILEOPEN;
+    }
+    a=calloc(1,sizeof *a);
+    if(!a){host_modern_close();return AVIERR_FILEOPEN;}
+    a->modern=1;a->nstreams=v[5]?2:1;
+    s=&a->streams[0];s->n=(int)v[4];
+    put32(s->strh,FCC('v','i','d','s'));put32(s->strh+4,MODERN_FCC);
+    put32(s->strh+20,v[2]);put32(s->strh+24,v[3]);put32(s->strh+32,v[4]);put32(s->strh+36,4);
+    s->fmt_size=40;s->fmt=calloc(1,40);
+    if(!s->fmt)goto failed;
+    bi=(BITMAPINFOHEADER *)s->fmt;bi->biSize=40;bi->biWidth=v[0];bi->biHeight=v[1];
+    bi->biPlanes=1;bi->biBitCount=32;bi->biCompression=MODERN_FCC;bi->biSizeImage=4;
+    if(v[5]){
+        DWORD align=v[5]*v[7]/8;
+        s=&a->streams[1];s->bytes=v[11];s->n=1;
+        put32(s->strh,FCC('a','u','d','s'));put32(s->strh+20,v[8]);put32(s->strh+24,v[9]);
+        put32(s->strh+32,v[10]);put32(s->strh+44,align);
+        s->fmt_size=18;s->fmt=calloc(1,18);
+        if(!s->fmt)goto failed;
+        put16(s->fmt,1);put16(s->fmt+2,(WORD)v[5]);put32(s->fmt+4,v[6]);put32(s->fmt+8,v[6]*align);
+        put16(s->fmt+12,(WORD)align);put16(s->fmt+14,(WORD)v[7]);
+    }
+    modern_owner=a;*pf=(PAVIFILE)obj_new(OBJ_AVIFILE,a);
+    return AVIERR_OK;
+failed:
+    free(a->streams[0].fmt);free(a->streams[1].fmt);free(a);
+    host_modern_close();return AVIERR_FILEOPEN;
+}
 static void media_trial_close(AviFile *a)
 {
     if (a == media_trial_owner) { host_council_close(); media_trial_owner = NULL; }
@@ -163,6 +226,10 @@ HRESULT WINAPI AVIFileOpenA(PAVIFILE *pf, LPCSTR name, UINT mode, LPCLSID handle
         council_open_at = GetTickCount();
     (void)mode; (void)handler;
     *pf = 0;
+#ifdef __wasm__
+    char modern_id[16];
+    if(modern_name(name,modern_id)) return modern_open(pf,modern_id);
+#endif
     plat_host_path(name, host, sizeof host, 0);
     f = fopen(host, "rb");
     if (!f) {
@@ -225,6 +292,7 @@ ULONG WINAPI AVIFileRelease(PAVIFILE pf)
     }
 #ifdef __wasm__
     if (a->council_trial) media_trial_close(a);
+    if(a==modern_owner){host_modern_close();modern_owner=NULL;}
 #endif
     free(a->data);
     free(a);
@@ -357,6 +425,27 @@ HRESULT WINAPI AVIStreamRead(PAVISTREAM ps, LONG start, LONG n, LPVOID buf, LONG
     if (samples) *samples = 0;
     if (!s)
         return AVIERR_NODATA;
+#ifdef __wasm__
+    if(r->file->modern){
+        if(r->file!=modern_owner||start<0)return AVIERR_NODATA;
+        if(r->index==0){
+            if(start>=s->n)return AVIERR_NODATA;
+            if(buf){if(cb<4)return AVIERR_BUFFERTOOSMALL;put32(buf,(DWORD)start);}
+            if(bytes)*bytes=4;if(samples)*samples=1;return AVIERR_OK;
+        }
+        ss=sample_size(s);
+        if(!ss||(uint64_t)start*ss>=s->bytes)return AVIERR_NODATA;
+        DWORD from=(DWORD)start*ss;
+        uint64_t requested=(uint64_t)(n>0?n:1)*ss;
+        DWORD want=requested>s->bytes-from?s->bytes-from:(DWORD)requested;
+        if(buf){
+            if(cb<(LONG)ss)return AVIERR_BUFFERTOOSMALL;
+            if(want>(DWORD)cb)want=(DWORD)cb/ss*ss;
+            if(host_modern_audio(from,buf,want)!=1)return AVIERR_NODATA;
+        }
+        if(bytes)*bytes=(LONG)want;if(samples)*samples=(LONG)(want/ss);return AVIERR_OK;
+    }
+#endif
     if ((ss = sample_size(s)) != 0) {
         /* samples start .. start + n - 1, as many as fit in cb bytes */
         DWORD from = (DWORD)start * ss, want, got = 0, pos = 0;
@@ -425,6 +514,13 @@ LONG WINAPI AVIStreamFindSample(PAVISTREAM ps, LONG pos, LONG flags)
     int step = (flags & FIND_NEXT) ? 1 : -1;
     if (!s || !s->n)
         return -1;
+#ifdef __wasm__
+    AviStreamRef *r=obj_get((Handle)ps,OBJ_AVISTREAM);
+    if(r&&r->file->modern){
+        LONG count=stream_length(s);
+        return pos<0?0:pos>=count?count-1:pos;
+    }
+#endif
     if (sample_size(s))         /* every sample of an audio stream is a key */
         return pos < 0 ? 0 : pos >= stream_length(s) ? stream_length(s) - 1 : pos;
     if (pos < 0) pos = 0;
@@ -442,6 +538,9 @@ LONG WINAPI AVIStreamFindSample(PAVISTREAM ps, LONG pos, LONG flags)
 typedef struct {
     Iv41 *dec;
     int width, height;
+#ifdef __wasm__
+    int modern;
+#endif
     RGBQUAD pal[256];
     unsigned char lut[32768];   /* RGB 5:5:5 -> palette index */
     int lut_ok;
@@ -897,6 +996,13 @@ HIC WINAPI ICLocate(DWORD type, DWORD handler, LPBITMAPINFOHEADER in, LPBITMAPIN
 { API_TRACE();
     Codec *c;
     (void)type; (void)out; (void)mode;
+#ifdef __wasm__
+    if(modern_owner&&in&&in->biCompression==MODERN_FCC&&handler==MODERN_FCC){
+        c=calloc(1,sizeof *c);if(!c)return 0;
+        c->modern=1;c->width=in->biWidth;c->height=in->biHeight;
+        video_palette(c->pal);return (HIC)(uintptr_t)obj_new(OBJ_CODEC,c);
+    }
+#endif
     if (!(in && (in->biCompression == FCC('I', 'V', '4', '1') || in->biCompression == FCC('i', 'v', '4', '1'))) &&
         handler != FCC('I', 'V', '4', '1') && handler != FCC('i', 'v', '4', '1')) {
         DWORD k = in ? in->biCompression : handler;
@@ -949,6 +1055,14 @@ LRESULT WINAPI ICSendMessage(HIC h, UINT msg, DWORD_PTR a, DWORD_PTR b)
         const ICDECOMPRESSEX *d = (const ICDECOMPRESSEX *)a;
         int w = d && d->lpbiSrc ? d->lpbiSrc->biWidth : c->width;
         int hh = d && d->lpbiSrc ? (d->lpbiSrc->biHeight < 0 ? -d->lpbiSrc->biHeight : d->lpbiSrc->biHeight) : c->height;
+#ifdef __wasm__
+        if(c->modern){
+            if(d&&d->lpbiDst&&d->lpbiDst->biBitCount==8){
+                memcpy(c->pal,(unsigned char *)d->lpbiDst+d->lpbiDst->biSize,sizeof c->pal);c->lut_ok=0;
+            }
+            return modern_owner&&w==c->width&&hh==c->height?ICERR_OK:ICERR_ERROR;
+        }
+#endif
         if (!c->dec || w != c->width || hh != c->height) {
             iv41_close(c->dec);
             c->width = w;
@@ -963,6 +1077,26 @@ LRESULT WINAPI ICSendMessage(HIC h, UINT msg, DWORD_PTR a, DWORD_PTR b)
         const ICDECOMPRESSEX *d = (const ICDECOMPRESSEX *)a;
         Iv41Frame fr;
         int decoded, early = 0;
+#ifdef __wasm__
+        if(c->modern){
+            size_t bytes;int status;
+            if(!modern_owner||!d||!d->lpbiSrc||!d->lpSrc||d->lpbiSrc->biSizeImage!=4)return ICERR_ERROR;
+            if((d->dwFlags&ICDECOMPRESS_PREROLL)||!d->lpDst||!d->lpbiDst)return ICERR_OK;
+            bytes=(size_t)c->width*c->height*4;
+            if(c->render_capacity!=bytes){
+                unsigned char *p=realloc(c->render_pixels,bytes);if(!p)return ICERR_ERROR;
+                c->render_pixels=p;c->render_capacity=bytes;
+            }
+            status=host_modern_frame(rd32(d->lpSrc),c->render_pixels,(uint32_t)bytes);
+            if(status==2)return ICERR_OK; /* original empty-picture slot */
+            if(status!=1)return ICERR_ERROR;
+            memset(&fr,0,sizeof fr);fr.width=c->width;fr.height=c->height;
+            draw_frame_rgb(c,&fr,d,c->render_pixels);
+            if(c->view){c->view[0]=d->xDst;c->view[1]=d->yDst;
+                c->view[2]=d->dxDst?d->dxDst:fr.width;c->view[3]=d->dyDst?d->dyDst:fr.height;}
+            return ICERR_OK;
+        }
+#endif
         if (!c->dec || !d || !d->lpbiSrc || !d->lpSrc)
             return ICERR_ERROR;
 #ifdef __wasm__

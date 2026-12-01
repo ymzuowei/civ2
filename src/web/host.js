@@ -866,7 +866,7 @@ export async function runGame(opts) {
                 const name=cstr(id);
                 return modern.open(name).then(info=>()=> {
                     if(!info)return 0;
-                    try{wasm32Words(memory,ptr,info.length*4).set(info);return 1;}
+                    try{wasm32Words(memory,ptr,info.length).set(info);return 1;}
                     catch{modern.close();return 0;}
                 },()=>()=>0);
             }catch{return 0;}

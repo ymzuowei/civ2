@@ -40,7 +40,7 @@ export async function readIndependentDirectory(video,companion,pin,{subtle=globa
         check(/^avc1\.[0-9a-fA-F]{6}$/.test(cfg?.codec)&&int(cfg.codedWidth,1,1024)&&int(cfg.codedHeight,1,768)&&
             Array.isArray(cfg.description)&&int(cfg.description.length,7,65536)&&cfg.description.every(x=>int(x,0,255))&&
             table?.nativeStart===0&&Array.isArray(table.samples)&&int(table.samples.length,1,36000),'MODERN_INDEX');
-        check(c?.nativeStart===0&&int(c.scale,1,1e9)&&int(c.rate,c.scale,1e9)&&
+        check(c?.nativeStart===0&&int(c.scale,1,1e9)&&int(c.rate,c.scale,1e9)&&c.rate/c.scale<=120&&
             Array.isArray(c.slotToPicture)&&int(c.slotToPicture.length,1,36000)&&c.slotToPicture[0]===0,'MODERN_CLOCK');
         let picture=0;
         for(const slot of c.slotToPicture)if(slot!==null)check(slot===picture++,'MODERN_SLOT');

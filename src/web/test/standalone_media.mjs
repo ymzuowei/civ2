@@ -67,3 +67,8 @@ try{
     assert.deepEqual(new Uint8Array(await f.slice(12,14).arrayBuffer()),bytes);f.dispose();
 }
 console.log('CIV2_T015_INDEPENDENT_MEDIA_PLAYER=PASS');
+
+{
+    const [f,p]=companion({...row,clock:{...clock,rate:121}});
+    await assert.rejects(readIndependentDirectory(video,f,p,{subtle:webcrypto.subtle}),/MODERN_CLOCK/);
+}

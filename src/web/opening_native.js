@@ -23,6 +23,18 @@ export async function verifyOpeningPair(source,derived,manifest,subtle=globalThi
         throw Error('OPENING_DIGEST');
     return {blob:new Blob([derived],{type:'video/mp4'}),duration:manifest.duration_s};
 }
+// Only use a manifest obtained from a verified, fixed media-pack provider.
+// Original-source fields are provenance, not runtime identity.
+export async function verifyStandaloneOpening(derived,manifest,subtle=globalThis.crypto?.subtle){
+    if(!subtle||!(derived instanceof Uint8Array)||!size(derived.byteLength)||
+       manifest?.scope!=='OWNER_LOCAL_OPENING_ONLY'||manifest.schema!==1||
+       !sha.test(manifest.derived_sha256)||manifest.derived_bytes!==derived.byteLength||
+       !Number.isFinite(manifest.duration_s)||manifest.duration_s<=0||manifest.duration_s>110)
+        throw Error('STANDALONE_OPENING_PAIR');
+    if(await digest(derived,subtle)!==manifest.derived_sha256)
+        throw Error('STANDALONE_OPENING_DIGEST');
+    return {blob:new Blob([derived],{type:'video/mp4'}),duration:manifest.duration_s};
+}
 const CACHE_KEY='t025.opening-local-v1',CACHE_LIMIT=16*1024*1024;
 export async function readOpeningCache(store,source,subtle=globalThis.crypto?.subtle){
     try{
@@ -55,7 +67,8 @@ export function openingRect(g,w=320,h=120){
     const width=Math.min(w*2*scale,r.width,r.height*w/h),height=width*h/w;
     return {left:r.left+(r.width-width)/2,top:r.top+(r.height-height)/2,width,height};
 }
-export async function playNativeOpening({source,volume,lang,geometry,store,prepared=null,automatic=false}){
+export async function playNativeOpening({source,volume,lang,geometry,store,prepared=null,automatic=false,standalone=false}){
+    if(standalone&&(!prepared||source||store))return 0;
     const chinese=/^zh/i.test(lang||'');
     const words=chinese?['实验性开场动画','选择本地配对 JSON 和 MP4 文件','播放','跳过','使用原版 AVI','验证失败，选择原版或重试']:
         ['Experimental opening','Select local pairing JSON and MP4','Play','Skip','Use original AVI','Verification failed; retry or use original'];
@@ -78,6 +91,7 @@ export async function playNativeOpening({source,volume,lang,geometry,store,prepa
         const video=make('video');video.playsInline=true;video.style.cssText='display:none;background:black;object-fit:contain';video.setAttribute('aria-label',words[3]);
         const play=make('button',words[2]),skip=make('button',words[3]),legacy=make('button',words[4]);
         const remember=make('button',cacheWords[1]),forget=make('button',cacheWords[2]);
+        if(standalone)legacy.textContent=chinese?'跳过开场动画':'Skip opening';
         play.disabled=true;skip.hidden=true;remember.disabled=true;forget.disabled=!store;
         resize=()=>{
             if(!started)return;
@@ -133,7 +147,7 @@ export async function playNativeOpening({source,volume,lang,geometry,store,prepa
                 trial.startFromGesture().then(r=>{
                     finished=true;
                     const code=openingOutcome(r,observed,pair.duration);
-                    globalThis.civ2OpeningNative={scope:'EXPERIMENTAL_GAME_OPENING',status:r.status,reason:r.reason,code};
+                    globalThis.civ2OpeningNative={scope:standalone?'STANDALONE_GAME_OPENING':'EXPERIMENTAL_GAME_OPENING',status:r.status,reason:r.reason,code};
                     close(code);
                 },abandon);
             }catch{abandon();}

@@ -1043,7 +1043,7 @@ async function play(store) {
         // simply preserves the original game path, including intro=skip.
         if(standaloneRequested){
             // Opening only: Council and remaining AVI events are NOT migrated.
-            window.civ2MediaMode=independentMedia?'standalone-events-candidate':'standalone-opening-only';
+            window.civ2MediaMode=independentMedia?'standalone-events':hostedStandalone?'standalone-events-unavailable':'standalone-opening-only';
         }
         else if(automaticMedia){
             bundled=true;

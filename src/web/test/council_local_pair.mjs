@@ -204,13 +204,13 @@ console.log('CIV2_T025_COUNCIL_LOCAL_PAIR_SOURCE=PASS');
     const h=new TextEncoder().encode(JSON.stringify({schema:3,opening:{
         schema:1,scope:'OWNER_LOCAL_OPENING_ONLY',derived_sha256:'0'.repeat(64),
         derived_bytes:payload.length,duration_s:92}}));
-    const prefix=new Uint8Array(12);prefix.set(new TextEncoder().encode('CIV2M03\\n'));
+    const prefix=new Uint8Array(12);prefix.set(new TextEncoder().encode('CIV2M03\n'));
     new DataView(prefix.buffer).setUint32(8,h.length,true);
     const blob=new Blob([prefix,h,payload]),size=blob.size,headers={'X-Civ2-Media-Schema':'3','X-Civ2-Media-SHA256':sha};
     const fetcher=async(url,o)=>{
         assert.equal(url,'/__civ2_hosted/v1/media/'+sha);
         if(o.method==='HEAD')return new Response(null,{headers:{...headers,'Content-Length':String(size)}});
-        const m=/^bytes=(\\d+)-(\\d+)$/.exec(o.headers.Range),first=+m[1],last=+m[2];
+        const m=/^bytes=(\d+)-(\d+)$/.exec(o.headers.Range),first=+m[1],last=+m[2];
         return new Response(blob.slice(first,last+1),{status:206,headers:{...headers,
             'Content-Length':String(last-first+1),'Content-Range':'bytes '+first+'-'+last+'/'+size}});
     };

@@ -133,8 +133,9 @@ static HRESULT modern_open(PAVIFILE *pf,const char *id)
         put16(s->fmt,1);put16(s->fmt+2,(WORD)v[5]);put32(s->fmt+4,v[6]);put32(s->fmt+8,v[6]*align);
         put16(s->fmt+12,(WORD)align);put16(s->fmt+14,(WORD)v[7]);
     }
-    modern_owner=a;*pf=(PAVIFILE)obj_new(OBJ_AVIFILE,a);
-    return AVIERR_OK;
+    *pf=(PAVIFILE)obj_new(OBJ_AVIFILE,a);
+    if(!*pf)goto failed;
+    modern_owner=a;return AVIERR_OK;
 failed:
     free(a->streams[0].fmt);free(a->streams[1].fmt);free(a);
     host_modern_close();return AVIERR_FILEOPEN;
@@ -1089,7 +1090,7 @@ LRESULT WINAPI ICSendMessage(HIC h, UINT msg, DWORD_PTR a, DWORD_PTR b)
             }
             status=host_modern_frame(rd32(d->lpSrc),c->render_pixels,(uint32_t)bytes);
             if(status==2)return ICERR_OK; /* original empty-picture slot */
-            if(status!=1)return ICERR_ERROR;
+            if(status!=1)return 1;
             memset(&fr,0,sizeof fr);fr.width=c->width;fr.height=c->height;
             draw_frame_rgb(c,&fr,d,c->render_pixels);
             if(c->view){c->view[0]=d->xDst;c->view[1]=d->yDst;

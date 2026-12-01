@@ -6,6 +6,7 @@ import {GRAPHICS_PREFERENCE_KEY, resolveGraphicsPreference, graphicsFromQuery, h
 import {runGame} from './host.js';
 import {chooseCouncilSource, chooseLocalCouncilShadow, chooseLocalMediaPack, openLocalRangePack, readLazyMediaPack, hostedMediaPin, readStandaloneOpening} from './council_local_pair.js';
 import {chooseOpeningSource, playNativeOpening} from './opening_native.js';
+import {readIndependentDirectory,createIndependentPlayer} from './standalone_media.js';
 import {createAudioVolume, audioLabels} from './audio_volume.js';
 import {createToolbarCollapse, toolbarLabels} from './toolbar.js';
 import {installTerrainGuide} from './terrain_guide.js';
@@ -917,7 +918,7 @@ async function play(store) {
     // Do not change T025 legacy/modern mode for a fully imported game.
     // An explicit standalone request ignores any imported opening AVI.
     const standaloneRequested = !window.civ2Test && ['localhost','127.0.0.1'].includes(location.hostname)
-        && query.get('media')!=='original' && query.get('openingStandalone')==='1'
+        && query.get('media')!=='original' && (query.get('openingStandalone')==='1'||query.get('mediaStandalone')==='1')
         && !['openingNative','councilShadow','councilEra','councilRender','councilStateOnly','mediaPack'].some(k=>query.has(k));
     let standalonePair=null;
     if(standaloneRequested&&!skipBrowserOpening(location.search)){
@@ -929,7 +930,21 @@ async function play(store) {
         }catch(e){window.civ2StandaloneOpening={state:'UNAVAILABLE'};console.warn('Standalone opening:',e.message);}
         finally{range?.dispose();}
     }
-    const introNeedsGesture = standaloneRequested ? !!standalonePair :
+    let independentMedia=null;
+    if(standaloneRequested&&query.get('mediaStandalone')==='1'){
+        let video=null,audio=null;
+        try{
+            const m=/^([a-f0-9]{64}):([1-9][0-9]{0,9})$/.exec(query.get('mediaAudio')||'');
+            if(!m)throw Error('MODERN_AUDIO_PIN');
+            const pin={sha:m[1],size:Number(m[2])};
+            video=await openLocalRangePack({standaloneLocal:true,timeoutMs:30000});
+            audio=await openLocalRangePack({standaloneAudio:pin,timeoutMs:30000});
+            independentMedia=createIndependentPlayer(await readIndependentDirectory(video,audio,pin));
+            window.civ2StandaloneMedia={state:'VERIFIED_DIRECTORY'};
+        }catch(e){video?.dispose();audio?.dispose();window.civ2StandaloneMedia={state:'UNAVAILABLE'};
+            console.warn('Standalone media:',e.message);}
+    }
+    const introNeedsGesture = standaloneRequested ? !!(standalonePair||independentMedia) :
         openingVideoNeedsGesture(entries, hdArtAvailable, location.search);
     const hdMovieOptIn = hdArtAvailable && introNeedsGesture;
     // Diagnostics record booleans/states only: no game filenames, bytes, save
@@ -987,6 +1002,7 @@ async function play(store) {
     // Even if preparation failed, do not depend on original AVI in explicit
     // standalone mode; native will continue safely if the callback is absent.
     if(standaloneRequested)env.CIV2_T015_STANDALONE_OPENING='1';
+    if(independentMedia)env.CIV2_T015_INDEPENDENT_MEDIA='1';
     const introDiagnose = new URLSearchParams(location.search).get('intro') === 'diagnose';
     const councilTrace = new URLSearchParams(location.search).get('councilTrace') === '1';
     const memoryTrace = new URLSearchParams(location.search).get('memoryTrace') === '1';
@@ -1012,7 +1028,7 @@ async function play(store) {
         // simply preserves the original game path, including intro=skip.
         if(standaloneRequested){
             // Opening only: Council and remaining AVI events are NOT migrated.
-            window.civ2MediaMode='standalone-opening-only';
+            window.civ2MediaMode=independentMedia?'standalone-council-candidate':'standalone-opening-only';
         }
         else if(automaticMedia){
             bundled=true;
@@ -1041,7 +1057,7 @@ async function play(store) {
             if(councilClip){env.CIV2_T025_COUNCIL_SHADOW='1';env.CIV2_T025_COUNCIL_ERA=councilEra;if(query.get('mediaPack')==='3')env.CIV2_T025_EXTENDED_MEDIA='1';if(councilRender){env.CIV2_T025_COUNCIL_RENDER='1';if(query.get('councilStateOnly')==='1')env.CIV2_T025_COUNCIL_STATE_ONLY='1';}}
         }
         window.civ2Stats = {};
-        const gameOptions = {wasm: site.wasm, fs, audioContext: introAudio, councilClip, councilRender:!!councilClip&&councilRender,
+        const gameOptions = {wasm: site.wasm, fs, audioContext: introAudio, councilClip, independentMedia, councilRender:!!councilClip&&councilRender,
                               audioVolume: browserAudio, councilTrace, memoryTrace, perfTrace,
                               openingVideo: standaloneRequested ? (standalonePair ? geometry => {
                                   const prepared=standalonePair;standalonePair=null;
@@ -1079,7 +1095,7 @@ async function play(store) {
         console.error(e);
         status(t('web.stopped', e.message));
     }
-    openingPair=null;councilClip=null;standalonePair=null;
+    openingPair=null;councilClip=null;standalonePair=null;independentMedia?.dispose();independentMedia=null;
     await window.civ2Flush();
     if (introAudio)
         await introAudio.close().catch(() => {});

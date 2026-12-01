@@ -189,11 +189,14 @@ export async function readStandaloneOpening(file,{subtle=globalThis.crypto?.subt
     const data=new Uint8Array(await file.slice(12+n,12+n+length).arrayBuffer());
     return verifyStandaloneOpening(data,m.opening,subtle);
 }
-export async function openLocalRangePack({fetcher=globalThis.fetch,timeoutMs=5000,hosted=null,standaloneLocal=false}={}){
-    if(standaloneLocal&&hosted)throw Error('STANDALONE_LOCAL_ONLY');
-    const localPin=standaloneLocal?STANDALONE_LOCAL_PACK:null;
+export async function openLocalRangePack({fetcher=globalThis.fetch,timeoutMs=5000,hosted=null,standaloneLocal=false,standaloneAudio=null}={}){
+    if((standaloneLocal&&hosted)||(standaloneAudio&&(hosted||standaloneLocal)))throw Error('STANDALONE_LOCAL_ONLY');
+    if(standaloneAudio&&(!sha(standaloneAudio.sha)||!Number.isSafeInteger(standaloneAudio.size)||
+        standaloneAudio.size<13||standaloneAudio.size>12+8*META+512*1024*1024))throw Error('STANDALONE_AUDIO_PIN');
+    const localPin=standaloneAudio|| (standaloneLocal?STANDALONE_LOCAL_PACK:null);
+    const schema=standaloneAudio?'4':'3';
     if(hosted&&(!sha(hosted.sha)||!Number.isSafeInteger(hosted.size)||hosted.size<13||hosted.size>12+8*META+1024*1024*1024))throw Error('HOSTED_PACK_PIN');
-    const url=hosted?'/__civ2_hosted/v1/media/'+hosted.sha:'/__civ2_local_media/v3',max=12+8*META+1024*1024*1024;
+    const url=hosted?'/__civ2_hosted/v1/media/'+hosted.sha:standaloneAudio?'/__civ2_local_media/v4-audio':'/__civ2_local_media/v3',max=12+8*META+1024*1024*1024;
     const request=async(method,range,consume)=>{
         const controller=new AbortController(), timer=setTimeout(()=>controller.abort(),timeoutMs);
         try{
@@ -205,7 +208,7 @@ export async function openLocalRangePack({fetcher=globalThis.fetch,timeoutMs=500
     };
     const size=await request('HEAD',null,r=>{
         const s=Number(r.headers.get('Content-Length'));
-        if(r.status!==200||r.headers.get('X-Civ2-Media-Schema')!=='3'||!Number.isSafeInteger(s)||s<13||s>max)throw Error('LOCAL_PACK_UNAVAILABLE');
+        if(r.status!==200||r.headers.get('X-Civ2-Media-Schema')!==schema||!Number.isSafeInteger(s)||s<13||s>max)throw Error('LOCAL_PACK_UNAVAILABLE');
         if(hosted&&(s!==hosted.size||r.headers.get('X-Civ2-Media-SHA256')!==hosted.sha))throw Error('HOSTED_PACK_PIN');
         if(localPin&&(s!==localPin.size||r.headers.get('X-Civ2-Media-SHA256')!==localPin.sha))throw Error('STANDALONE_PACK_PIN');
         return s;
@@ -217,7 +220,7 @@ export async function openLocalRangePack({fetcher=globalThis.fetch,timeoutMs=500
             const n=end-start;
             if(disposed||r.status!==206||r.headers.get('Content-Range')!=='bytes '+start+'-'+(end-1)+'/'+size||
                r.headers.get('Content-Length')!==String(n)||!r.body||(hosted&&(r.headers.get('X-Civ2-Media-SHA256')!==hosted.sha||r.headers.get('X-Civ2-Media-Schema')!=='3')))throw Error('LOCAL_PACK_RANGE');
-            if(localPin&&(r.headers.get('X-Civ2-Media-SHA256')!==localPin.sha||r.headers.get('X-Civ2-Media-Schema')!=='3'))throw Error('STANDALONE_PACK_PIN');
+            if(localPin&&(r.headers.get('X-Civ2-Media-SHA256')!==localPin.sha||r.headers.get('X-Civ2-Media-Schema')!==schema))throw Error('STANDALONE_PACK_PIN');
             const out=new Uint8Array(n),reader=r.body.getReader();let at=0;
             try{
                 while(true){const {done,value}=await reader.read();if(done)break;

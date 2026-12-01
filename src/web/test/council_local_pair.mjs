@@ -200,13 +200,13 @@ console.log('CIV2_T025_COUNCIL_LOCAL_PAIR_SOURCE=PASS');
     await assert.rejects(openLocalRangePack({standaloneLocal:true,hostedAudio:{sha,size},fetcher}),/STANDALONE_LOCAL_ONLY/);
 }
 {
-    const sha='c'.repeat(64),size=64;
+    const sha='c'.repeat(64);
     const h=new TextEncoder().encode(JSON.stringify({schema:3,opening:{
         schema:1,scope:'OWNER_LOCAL_OPENING_ONLY',derived_sha256:'0'.repeat(64),
         derived_bytes:payload.length,duration_s:92}}));
     const prefix=new Uint8Array(12);prefix.set(new TextEncoder().encode('CIV2M03\\n'));
     new DataView(prefix.buffer).setUint32(8,h.length,true);
-    const blob=new Blob([prefix,h,payload]),headers={'X-Civ2-Media-Schema':'3','X-Civ2-Media-SHA256':sha};
+    const blob=new Blob([prefix,h,payload]),size=blob.size,headers={'X-Civ2-Media-Schema':'3','X-Civ2-Media-SHA256':sha};
     const fetcher=async(url,o)=>{
         assert.equal(url,'/__civ2_hosted/v1/media/'+sha);
         if(o.method==='HEAD')return new Response(null,{headers:{...headers,'Content-Length':String(size)}});

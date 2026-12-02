@@ -94,6 +94,8 @@ export function serve(opts = {}) {
             }
             const match = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range || '');
             if (req.method !== 'GET' || !match) {
+                if (opts.mediaStats && req.method === 'GET' && !match)
+                    opts.mediaStats.fullGetRejected++;
                 res.writeHead(416,{'Content-Range':`bytes */${size}`}).end();
                 return;
             }

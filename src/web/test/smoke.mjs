@@ -76,7 +76,8 @@ async function replay(send, evaluate, waitFor) {
         const media = stats?.t015IndependentMedia;
         const states = await evaluate('[window.civ2StandaloneOpening?.state,window.civ2StandaloneMedia?.state]');
         if (states[0] !== 'VERIFIED' || states[1] !== 'VERIFIED_DIRECTORY' ||
-            !media || media.openCalls < 1 || media.frameCalls < 1 ||
+            !media || media.openingStarted < 1 || media.openingVideoFrames < 1 ||
+            media.openCalls < 1 || media.frameCalls < 1 ||
             media.audioCalls < 1 || media.audioBytes < 0x1000 ||
             T015_MEDIA_SERVER_STATS.requests < 1 || T015_MEDIA_SERVER_STATS.bytes < 0x1000 ||
             T015_MEDIA_SERVER_STATS.fullGetRejected !== 0)

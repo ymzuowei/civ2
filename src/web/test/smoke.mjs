@@ -104,9 +104,39 @@ async function replay(send, evaluate, waitFor) {
         await sleep(250);
     }
     const finalStatus = await evaluate('window.civ2Status');
-    if (!/ended|stopped/.test(finalStatus || ''))
-        throw new Error('timed out: T015 replay after 3600s; last heartbeat=' +
-            JSON.stringify({game:lastHeartbeat,range:T015_MEDIA_SERVER_STATS}));
+    if (!/ended|stopped/.test(finalStatus || '')) {
+        const diagnostic = await evaluate(`(() => {
+            const tail = (path) => {
+                const d = window.civ2Fs?.get(path);
+                return d ? new TextDecoder().decode(d.subarray(Math.max(0, d.length - 12000))) : null;
+            };
+            return {
+                status: window.civ2Status || null,
+                stats: window.civ2Stats || null,
+                openingState: window.civ2StandaloneOpening?.state || null,
+                mediaState: window.civ2StandaloneMedia?.state || null,
+                hookLogTail: tail('/replay/out/hook.log'),
+                callLogTail: tail('/replay/out/calls.log'),
+                randLogTail: tail('/replay/out/rand.log')
+            };
+        })()`);
+        const report = {elapsedSeconds:Math.round((performance.now()-t)/1000),
+                        lastHeartbeat:lastHeartbeat,range:T015_MEDIA_SERVER_STATS,game:diagnostic};
+        writeFileSync(join(out, 't015-timeout-diagnostics.json'), JSON.stringify(report, null, 2));
+        try {
+            const shot = await send('Page.captureScreenshot', {format:'png'});
+            writeFileSync(join(out, 't015-timeout.png'), Buffer.from(shot.data, 'base64'));
+        } catch (e) {
+            log('T015 timeout screenshot unavailable: ' + e.message);
+        }
+        log('T015 timeout diagnostics saved: ' + JSON.stringify({
+            status:diagnostic.status,openingState:diagnostic.openingState,mediaState:diagnostic.mediaState,
+            hookLogTail:diagnostic.hookLogTail?.slice(-1800) || null,
+            callLogTail:diagnostic.callLogTail?.slice(-1000) || null,
+            range:T015_MEDIA_SERVER_STATS
+        }));
+        throw new Error('timed out: T015 replay after 3600s; diagnostics saved in ' + out);
+    }
     const wall = performance.now() - t;
     const st = await evaluate('window.civ2Status');
     const stats = await evaluate('window.civ2Stats');

@@ -31,6 +31,14 @@ const OUT = join(ROOT, 'run', 'web-smoke');
 const argv = process.argv.slice(2);
 const REPLAY = argv[0] === '--replay' ? argv.splice(0, 2)[1] : null;
 const GAME = argv[0] || process.env.CIV2_GAME || join(homedir(), 'Civ2');
+const T015_MEDIA_TEST = process.env.CIV2_T015_MEDIA_TEST === '1';
+const T015_V3 = {sha:'b6b8433f94863fc4746e1d9c9fd6f0aec42e9e782c8fa6b7af2eb255cb377a40',
+                 size:192025034,path:process.env.CIV2_T015_V3_PATH ||
+                 'D:/DevCache/CIV2Web/MediaCache/Packs/T025-V3-Sparse-CRF20-v1/candidate.civ2media'};
+const T015_V4 = {sha:'8a58d17e96e9f17ed634ded785959a99464f60a06a562bc8204f9be3862fda0f',
+                 size:76313790,path:process.env.CIV2_T015_V4_PATH ||
+                 'D:/DevCache/CIV2Web/MediaCache/Packs/T015-Independent-8a58d17e96e9f17ed634ded785959a99464f60a06a562bc8204f9be3862fda0/candidate.civ2audio'};
+const T015_MEDIA_SERVER_STATS = {requests:0,bytes:0,fullGetRejected:0};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (s) => console.log(`[${(performance.now() / 1000).toFixed(1)}s] ${s}`);
 
@@ -38,10 +46,12 @@ const log = (s) => console.log(`[${(performance.now() / 1000).toFixed(1)}s] ${s}
 // starts (main.js: window.civ2Test), its output taken from the page's file
 // system once the game has ended.
 async function replay(send, evaluate, waitFor) {
-    const out = join(ROOT, 'run', 'web-' + REPLAY);
+    const out = T015_MEDIA_TEST && process.env.CIV2_T015_OUTPUT_DIR ?
+        process.env.CIV2_T015_OUTPUT_DIR : join(ROOT, 'run', 'web-' + REPLAY);
     rmSync(out, {recursive: true, force: true});
     mkdirSync(out, {recursive: true});
     await send('Page.addScriptToEvaluateOnNewDocument', {source: `
+        window.civ2TestStandaloneMedia = ${T015_MEDIA_TEST ? 'true' : 'false'};
         window.civ2Test = async (fs, env) => {
             const get = async (u) => new Uint8Array(await (await fetch(u)).arrayBuffer());
             fs.put('/replay/script.txt', await get('/__test/${REPLAY}.txt'));
@@ -55,11 +65,98 @@ async function replay(send, evaluate, waitFor) {
                                 CIV2_CALL_LOG: '/replay/out/calls.log', CIV2_WINDIR: '/civ2', CIV2_WINE_TEXT: '1'});
         };`});
     const t = performance.now();
-    await send('Page.navigate', {url: (await evaluate('location.origin')) + '/'});
-    await waitFor('/ended|stopped/.test(window.civ2Status || "") && window.civ2Status', 3600000, 'the replay');
+    // The headless replay profile is fresh, so it has no saved graphics choice.
+    // Pin classic graphics for this test to bypass the one-time interactive
+    // first-play dialog; otherwise the game remains at "Loading the game files ..."
+    // waiting for a click that the deterministic replay cannot provide.
+    const replayUrl = (await evaluate('location.origin')) + '/' +
+        (T015_MEDIA_TEST ? `?hd=0&mediaStandalone=1&mediaAudio=${T015_V4.sha}:${T015_V4.size}` : '');
+    await send('Page.navigate', {url: replayUrl});
+    log('T015 replay started; waiting for ended/stopped with 15s progress heartbeats (60m hard limit)');
+    const replayDeadline = performance.now() + 3600000;
+    let nextHeartbeat = performance.now() + 15000;
+    let lastHeartbeat = null;
+    while (performance.now() < replayDeadline) {
+        const status = await evaluate('window.civ2Status');
+        if (/ended|stopped/.test(status || ''))
+            break;
+        if (performance.now() >= nextHeartbeat) {
+            lastHeartbeat = await evaluate(`(() => {
+                const s = window.civ2Stats || {};
+                const m = s.t015IndependentMedia || {};
+                return {
+                    status: window.civ2Status || null,
+                    busyMs: s.busyMs || 0,
+                    resumes: s.resumes || 0,
+                    openingState: window.civ2StandaloneOpening?.state || null,
+                    mediaState: window.civ2StandaloneMedia?.state || null,
+                    openingStarted: m.openingStarted || 0,
+                    openingVideoFrames: m.openingVideoFrames || 0,
+                    openCalls: m.openCalls || 0,
+                    frameCalls: m.frameCalls || 0,
+                    audioCalls: m.audioCalls || 0,
+                    audioBytes: m.audioBytes || 0
+                };
+            })()`);
+            log('T015 replay heartbeat: ' + JSON.stringify({
+                elapsedSeconds: Math.round((performance.now() - t) / 1000),
+                game: lastHeartbeat,
+                range: T015_MEDIA_SERVER_STATS
+            }));
+            nextHeartbeat = performance.now() + 15000;
+        }
+        await sleep(250);
+    }
+    const finalStatus = await evaluate('window.civ2Status');
+    if (!/ended|stopped/.test(finalStatus || '')) {
+        const diagnostic = await evaluate(`(() => {
+            const tail = (path) => {
+                const d = window.civ2Fs?.get(path);
+                return d ? new TextDecoder().decode(d.subarray(Math.max(0, d.length - 12000))) : null;
+            };
+            return {
+                status: window.civ2Status || null,
+                stats: window.civ2Stats || null,
+                openingState: window.civ2StandaloneOpening?.state || null,
+                mediaState: window.civ2StandaloneMedia?.state || null,
+                hookLogTail: tail('/replay/out/hook.log'),
+                callLogTail: tail('/replay/out/calls.log'),
+                randLogTail: tail('/replay/out/rand.log')
+            };
+        })()`);
+        const report = {elapsedSeconds:Math.round((performance.now()-t)/1000),
+                        lastHeartbeat:lastHeartbeat,range:T015_MEDIA_SERVER_STATS,game:diagnostic};
+        writeFileSync(join(out, 't015-timeout-diagnostics.json'), JSON.stringify(report, null, 2));
+        try {
+            const shot = await send('Page.captureScreenshot', {format:'png'});
+            writeFileSync(join(out, 't015-timeout.png'), Buffer.from(shot.data, 'base64'));
+        } catch (e) {
+            log('T015 timeout screenshot unavailable: ' + e.message);
+        }
+        log('T015 timeout diagnostics saved: ' + JSON.stringify({
+            status:diagnostic.status,openingState:diagnostic.openingState,mediaState:diagnostic.mediaState,
+            hookLogTail:diagnostic.hookLogTail?.slice(-1800) || null,
+            callLogTail:diagnostic.callLogTail?.slice(-1000) || null,
+            range:T015_MEDIA_SERVER_STATS
+        }));
+        throw new Error('timed out: T015 replay after 3600s; diagnostics saved in ' + out);
+    }
     const wall = performance.now() - t;
     const st = await evaluate('window.civ2Status');
     const stats = await evaluate('window.civ2Stats');
+    if (T015_MEDIA_TEST) {
+        const media = stats?.t015IndependentMedia;
+        const states = await evaluate('[window.civ2StandaloneOpening?.state,window.civ2StandaloneMedia?.state]');
+        if (states[0] !== 'VERIFIED' || states[1] !== 'VERIFIED_DIRECTORY' ||
+            !media || media.openingStarted < 1 || media.openingVideoFrames < 1 ||
+            media.openCalls < 1 || media.frameCalls < 1 ||
+            media.audioCalls < 1 || media.audioBytes < 0x1000 ||
+            T015_MEDIA_SERVER_STATS.requests < 1 || T015_MEDIA_SERVER_STATS.bytes < 0x1000 ||
+            T015_MEDIA_SERVER_STATS.fullGetRejected !== 0)
+            throw new Error('T015 independent media playback evidence missing: ' +
+                JSON.stringify({states,media,server:T015_MEDIA_SERVER_STATS}));
+        log('T015 media counters: ' + JSON.stringify({states,media,server:T015_MEDIA_SERVER_STATS}));
+    }
     const names = await evaluate('window.civ2Fs.list("/replay/out").filter((e) => !e[1]).map((e) => e[0])');
     for (const n of names) {
         const b64 = await evaluate(`(() => { const d = window.civ2Fs.get('/replay/out/${n}'); let s = '';
@@ -78,10 +175,17 @@ async function main() {
         throw new Error('no build/web: make web first');
     mkdirSync(OUT, {recursive: true});
     mkdirSync(join(ROOT, 'run'), {recursive: true});
-    const tmp = mkdtempSync(join(ROOT, 'run', 'web-tmp-'));   // (not /tmp: often a small tmpfs)
+    const tempRoot = T015_MEDIA_TEST && process.env.CIV2_CI_JOB_SCRATCH ?
+        process.env.CIV2_CI_JOB_SCRATCH : join(ROOT, 'run');
+    const tmp = mkdtempSync(join(tempRoot, 'web-tmp-'));   // D: job scratch for T015; never /tmp
     const zip = join(tmp, 'Civ2.zip');
     log(`zipping ${GAME}: ${zipFolder(GAME, zip)} files`);
-    const server = await serve();
+    if (T015_MEDIA_TEST && (!REPLAY || !existsSync(T015_V3.path) || !existsSync(T015_V4.path)))
+        throw new Error('T015 media test requires --replay and both pinned local packs');
+    const server = await serve(T015_MEDIA_TEST ? {
+        media:{v3:{...T015_V3,schema:3},v4:{...T015_V4,schema:4}},
+        mediaStats:T015_MEDIA_SERVER_STATS
+    } : {});
     const url = `http://127.0.0.1:${server.address().port}/`;
     const b = await browser(join(tmp, 'profile'));
     const errors = [];

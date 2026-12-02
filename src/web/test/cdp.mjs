@@ -155,9 +155,15 @@ export function serve(opts = {}) {
 // ---- the browser, over the DevTools protocol ----
 
 export async function browser(profile, size = [1280, 800]) {
-    const proc = spawn(CHROME, ['--headless', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=0',
-                                '--user-data-dir=' + profile, '--window-size=' + size.join(','), '--autoplay-policy=no-user-gesture-required',
-                                'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
+    // Keep deterministic CI headless by default. An owner may opt into a real
+    // desktop window for visual UAT on an interactive Windows session.
+    const headful = process.env.CIV2_T015_HEADFUL === '1';
+    const flags = ['--no-sandbox', '--remote-debugging-port=0',
+                   '--user-data-dir=' + profile, '--window-size=' + size.join(','),
+                   '--autoplay-policy=no-user-gesture-required'];
+    if (!headful)
+        flags.unshift('--headless', '--disable-gpu');
+    const proc = spawn(CHROME, [...flags, 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
     const port = await new Promise((resolve, reject) => {
         let err = '';
         proc.stderr.on('data', (d) => {

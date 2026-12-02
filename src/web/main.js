@@ -921,7 +921,10 @@ async function play(store) {
     const remoteAudio = hostedAudioPin(document,location.origin);
     const hostedStandalone = !!remoteMedia;
     // Local loopback remains an explicit owner-only test path.
-    const localStandalone = !hostedStandalone && !window.civ2Test &&
+    const localReplayMediaTest = window.civ2TestStandaloneMedia === true &&
+        window.civ2Test === undefined && ['localhost','127.0.0.1'].includes(location.hostname) &&
+        query.get('mediaStandalone') === '1';
+    const localStandalone = !hostedStandalone && (!window.civ2Test || localReplayMediaTest) &&
         ['localhost','127.0.0.1'].includes(location.hostname) && query.get('media')!=='original' &&
         (query.get('openingStandalone')==='1'||query.get('mediaStandalone')==='1') &&
         !['openingNative','councilShadow','councilEra','councilRender','councilStateOnly','mediaPack'].some(k=>query.has(k));

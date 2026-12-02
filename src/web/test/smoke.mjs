@@ -50,7 +50,7 @@ async function replay(send, evaluate, waitFor) {
     rmSync(out, {recursive: true, force: true});
     mkdirSync(out, {recursive: true});
     await send('Page.addScriptToEvaluateOnNewDocument', {source: `
-        window.civ2TestStandaloneMedia = \${T015_MEDIA_TEST ? 'true' : 'false'};
+        window.civ2TestStandaloneMedia = ${T015_MEDIA_TEST ? 'true' : 'false'};
         window.civ2Test = async (fs, env) => {
             const get = async (u) => new Uint8Array(await (await fetch(u)).arrayBuffer());
             fs.put('/replay/script.txt', await get('/__test/${REPLAY}.txt'));

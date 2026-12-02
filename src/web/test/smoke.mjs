@@ -72,10 +72,36 @@ async function replay(send, evaluate, waitFor) {
     const replayUrl = (await evaluate('location.origin')) + '/' +
         (T015_MEDIA_TEST ? `?hd=0&mediaStandalone=1&mediaAudio=${T015_V4.sha}:${T015_V4.size}` : '');
     await send('Page.navigate', {url: replayUrl});
-    log('T015 replay started; waiting for ended/stopped with 15s progress heartbeats (60m hard limit)');
-    const replayDeadline = performance.now() + 3600000;
+    log('T015 replay navigation submitted');
+
+    // Independent media playback requires a browser-activated WebAudio context.
+    // The production UI correctly waits for the player's first click; this
+    // deterministic localhost harness must perform that same click on the
+    // dedicated intro button, never on the game canvas (which skips the movie).
+    if (T015_MEDIA_TEST) {
+        const gate = await waitFor(`(() => {
+            const g = document.getElementById('intro-gate');
+            const b = document.getElementById('intro-start');
+            if (!g || g.hidden || !b || b.disabled) return null;
+            const r = b.getBoundingClientRect();
+            return r.width > 0 && r.height > 0 ? {x:r.left+r.width/2,y:r.top+r.height/2} : null;
+        })()`, 120000, 'the independent-opening audio activation gate');
+        log('T015 audio activation gate visible; dispatching a real CDP pointer click');
+        await send('Input.dispatchMouseEvent', {type:'mousePressed',x:gate.x,y:gate.y,button:'left',clickCount:1});
+        await send('Input.dispatchMouseEvent', {type:'mouseReleased',x:gate.x,y:gate.y,button:'left',clickCount:1});
+        await waitFor(`(() => {
+            const g = document.getElementById('intro-gate');
+            return !!g && g.hidden && window.civ2Status && window.civ2Status !== 'Loading the game files ...';
+        })()`, 120000, 'the game to continue after audio activation');
+        log('T015 audio activation gate dismissed; game startup resumed');
+    }
+
+    log('T015 replay started; waiting for ended/stopped with 15s progress heartbeats (10m hard limit)');
+    const replayDeadline = performance.now() + 600000;
     let nextHeartbeat = performance.now() + 15000;
     let lastHeartbeat = null;
+    let lastProgressSignature = '';
+    let lastProgressAt = performance.now();
     while (performance.now() < replayDeadline) {
         const status = await evaluate('window.civ2Status');
         if (/ended|stopped/.test(status || ''))
@@ -86,6 +112,8 @@ async function replay(send, evaluate, waitFor) {
                 const m = s.t015IndependentMedia || {};
                 return {
                     status: window.civ2Status || null,
+                    timing: window.civ2Timing || null,
+                    introGateVisible: !!document.getElementById('intro-gate') && !document.getElementById('intro-gate').hidden,
                     busyMs: s.busyMs || 0,
                     resumes: s.resumes || 0,
                     openingState: window.civ2StandaloneOpening?.state || null,
@@ -103,6 +131,21 @@ async function replay(send, evaluate, waitFor) {
                 game: lastHeartbeat,
                 range: T015_MEDIA_SERVER_STATS
             }));
+            const signature = JSON.stringify({
+                status:lastHeartbeat.status, timing:lastHeartbeat.timing,
+                introGateVisible:lastHeartbeat.introGateVisible,
+                busyMs:lastHeartbeat.busyMs,resumes:lastHeartbeat.resumes,
+                openingStarted:lastHeartbeat.openingStarted,openingVideoFrames:lastHeartbeat.openingVideoFrames,
+                openCalls:lastHeartbeat.openCalls,frameCalls:lastHeartbeat.frameCalls,
+                audioCalls:lastHeartbeat.audioCalls,audioBytes:lastHeartbeat.audioBytes,
+                range:T015_MEDIA_SERVER_STATS
+            });
+            if (signature !== lastProgressSignature) {
+                lastProgressSignature = signature;
+                lastProgressAt = performance.now();
+            } else if (performance.now() - lastProgressAt > 180000) {
+                throw new Error('T015 replay made no observable progress for 180s; aborting to release the dedicated runner');
+            }
             nextHeartbeat = performance.now() + 15000;
         }
         await sleep(250);
@@ -139,7 +182,7 @@ async function replay(send, evaluate, waitFor) {
             callLogTail:diagnostic.callLogTail?.slice(-1000) || null,
             range:T015_MEDIA_SERVER_STATS
         }));
-        throw new Error('timed out: T015 replay after 3600s; diagnostics saved in ' + out);
+        throw new Error('timed out: T015 replay after 600s; diagnostics saved in ' + out);
     }
     const wall = performance.now() - t;
     const st = await evaluate('window.civ2Status');

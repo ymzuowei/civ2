@@ -922,7 +922,7 @@ async function play(store) {
     const hostedStandalone = !!remoteMedia;
     // Local loopback remains an explicit owner-only test path.
     const localReplayMediaTest = window.civ2TestStandaloneMedia === true &&
-        window.civ2Test === undefined && ['localhost','127.0.0.1'].includes(location.hostname) &&
+        ['localhost','127.0.0.1'].includes(location.hostname) &&
         query.get('mediaStandalone') === '1';
     const localStandalone = !hostedStandalone && (!window.civ2Test || localReplayMediaTest) &&
         ['localhost','127.0.0.1'].includes(location.hostname) && query.get('media')!=='original' &&

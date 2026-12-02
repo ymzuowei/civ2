@@ -92,7 +92,7 @@ export function serve(opts = {}) {
                 res.writeHead(200,{...headers,'Content-Length':size}).end();
                 return;
             }
-            const match = /^bytes=(\\d+)-(\\d+)$/.exec(req.headers.range || '');
+            const match = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range || '');
             if (req.method !== 'GET' || !match) {
                 res.writeHead(416,{'Content-Range':`bytes */${size}`}).end();
                 return;

@@ -1,6 +1,6 @@
 # CIV2-T015 real-browser independent media acceptance
 
-This harness is an owner-local diagnostic. It is not a production feature, does not contact R2, and must not publish the private V3/V4 packs or replay output as GitHub artifacts.
+This harness is an owner-local diagnostic. It is not a production feature and does not contact R2. Never publish private V3/V4 packs, source media, replay output, or media payloads. The invoking Web workflow may retain only the bounded `t015-playback-evidence.json` and screenshot as a short-retention (7-day) diagnostic artifact; no replay logs or media files are included.
 
 ## Preconditions
 
@@ -22,9 +22,14 @@ tools\toolchain\node\bin\node src\web\test\smoke.mjs --replay t015-independent-m
 
 The V3/V4 SHA and size pins are fixed in `smoke.mjs`; path environment variables only select the local files and cannot change the pins. The T015 replay URL explicitly selects classic graphics (`hd=0`) so a fresh headless profile does not block on the one-time interactive graphics-choice dialog. The standalone opening also requires a browser-activated WebAudio context: the harness waits for the dedicated `intro-start` gate and dispatches a CDP pointer click on that button (never the game canvas), matching the player's real activation path. This is test orchestration, not a production autoplay bypass or graphics default.
 
+The replay must exercise both media paths deliberately:
+
+- The standalone Opening MP4 is started by the replay's explicit browser activation gesture.
+- Calling `council_show` only opens the Council dialog; it does not request an advisor movie. The replay must click the Military advisor (the canonical `m-council` harness action at `102,229`) and allow the clip to play. This is the event that should open a logical `COUNCILn` clip through V3 and request its PCM through V4. The dialog-open screenshot alone is not media playback evidence.
+
 ## Pass criteria
 
-The replay emits a start marker, explicitly satisfies the intro audio-activation gate using CDP input, then emits a progress heartbeat every 15 seconds containing elapsed wall time, game status, timing markers, gate visibility, virtual busy time/resume count, independent Opening/media states and counters, and local Range request/byte counters. The hard replay limit is 10 minutes; if the full observable progress signature remains unchanged for 180 seconds, the harness aborts early to release the dedicated runner. On timeout, the harness captures the last heartbeat, game/media state, bounded tails of the replay hook/call/rand logs, and a screenshot into the D-drive job output directory. These diagnostics are private job scratch and must not be uploaded as artifacts. Heartbeats and timeout diagnostics are observational only and do not weaken any playback assertion.
+The replay emits a start marker, explicitly satisfies the intro audio-activation gate using CDP input, then emits a progress heartbeat every 15 seconds containing elapsed wall time, game status, timing markers, gate visibility, virtual busy time/resume count, independent Opening/media states and counters, and local Range request/byte counters. The hard replay limit is 10 minutes; if the full observable progress signature remains unchanged for 180 seconds, the harness aborts early to release the dedicated runner. On failure, the harness captures the final game/media state, bounded tails of replay hook/call/rand logs, and a screenshot into the D-drive job output directory. These diagnostics are private job scratch; only the bounded JSON summary and screenshot may be retained by the invoking Web workflow as a 7-day artifact. Heartbeats and diagnostics are observational only and do not weaken any playback assertion.
 
 The replay must finish without a stopped game and report all of the following:
 
@@ -35,7 +40,7 @@ The replay must finish without a stopped game and report all of the following:
 - The server refuses un-ranged GET requests and ranges larger than 8 MiB.
 - The browser verifies the V3/V4 pack schemas and SHA pins before playback.
 
-The harness emits counters only. It does not emit audio/video payloads, upload media, or create GitHub artifacts. A successful replay is necessary evidence for independent playback, but does not by itself prove public Worker/R2 behavior or cold-start production transfer characteristics.
+A successful replay is necessary evidence for independent playback, but does not by itself prove public Worker/R2 behavior or cold-start production transfer characteristics.
 
 ## Isolation
 

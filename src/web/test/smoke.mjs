@@ -103,7 +103,9 @@ async function main() {
         throw new Error('no build/web: make web first');
     mkdirSync(OUT, {recursive: true});
     mkdirSync(join(ROOT, 'run'), {recursive: true});
-    const tmp = mkdtempSync(join(ROOT, 'run', 'web-tmp-'));   // (not /tmp: often a small tmpfs)
+    const tempRoot = T015_MEDIA_TEST && process.env.CIV2_CI_JOB_SCRATCH ?
+        process.env.CIV2_CI_JOB_SCRATCH : join(ROOT, 'run');
+    const tmp = mkdtempSync(join(tempRoot, 'web-tmp-'));   // D: job scratch for T015; never /tmp
     const zip = join(tmp, 'Civ2.zip');
     log(`zipping ${GAME}: ${zipFolder(GAME, zip)} files`);
     if (T015_MEDIA_TEST && (!REPLAY || !existsSync(T015_V3.path) || !existsSync(T015_V4.path)))

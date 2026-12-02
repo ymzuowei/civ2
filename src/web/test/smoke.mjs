@@ -190,14 +190,47 @@ async function replay(send, evaluate, waitFor) {
     if (T015_MEDIA_TEST) {
         const media = stats?.t015IndependentMedia;
         const states = await evaluate('[window.civ2StandaloneOpening?.state,window.civ2StandaloneMedia?.state]');
-        if (states[0] !== 'VERIFIED' || states[1] !== 'VERIFIED_DIRECTORY' ||
-            !media || media.openingStarted < 1 || media.openingVideoFrames < 1 ||
-            media.openCalls < 1 || media.frameCalls < 1 ||
-            media.audioCalls < 1 || media.audioBytes < 0x1000 ||
-            T015_MEDIA_SERVER_STATS.requests < 1 || T015_MEDIA_SERVER_STATS.bytes < 0x1000 ||
-            T015_MEDIA_SERVER_STATS.fullGetRejected !== 0)
-            throw new Error('T015 independent media playback evidence missing: ' +
-                JSON.stringify({states,media,server:T015_MEDIA_SERVER_STATS}));
+        const evidence = await evaluate(`(() => {
+            const tail = (path) => {
+                const d = window.civ2Fs?.get(path);
+                return d ? new TextDecoder().decode(d.subarray(Math.max(0, d.length - 16000))) : null;
+            };
+            return {
+                status: window.civ2Status || null,
+                timing: window.civ2Timing || null,
+                stats: window.civ2Stats || null,
+                openingState: window.civ2StandaloneOpening?.state || null,
+                mediaState: window.civ2StandaloneMedia?.state || null,
+                videos: [...document.querySelectorAll('video')].map(v => ({
+                    currentTime: v.currentTime, duration: Number.isFinite(v.duration) ? v.duration : null,
+                    paused: v.paused, ended: v.ended, readyState: v.readyState,
+                    networkState: v.networkState, videoWidth: v.videoWidth, videoHeight: v.videoHeight,
+                    muted: v.muted, volume: v.volume, error: v.error ? {code:v.error.code,message:v.error.message} : null
+                })),
+                hookLogTail: tail('/replay/out/hook.log'),
+                callLogTail: tail('/replay/out/calls.log'),
+                randLogTail: tail('/replay/out/rand.log')
+            };
+        })()`);
+        const passed = states[0] === 'VERIFIED' && states[1] === 'VERIFIED_DIRECTORY' &&
+            media && media.openingStarted >= 1 && media.openingVideoFrames >= 1 &&
+            media.openCalls >= 1 && media.frameCalls >= 1 &&
+            media.audioCalls >= 1 && media.audioBytes >= 0x1000 &&
+            T015_MEDIA_SERVER_STATS.requests >= 1 && T015_MEDIA_SERVER_STATS.bytes >= 0x1000 &&
+            T015_MEDIA_SERVER_STATS.fullGetRejected === 0;
+        const report = {passed, states, media:media || null, server:T015_MEDIA_SERVER_STATS, evidence};
+        writeFileSync(join(out, 't015-playback-evidence.json'), JSON.stringify(report, null, 2));
+        try {
+            const shot = await send('Page.captureScreenshot', {format:'png'});
+            writeFileSync(join(out, 't015-playback.png'), Buffer.from(shot.data, 'base64'));
+        } catch (e) {
+            log('T015 evidence screenshot unavailable: ' + e.message);
+        }
+        if (!passed)
+            throw new Error('T015 independent media playback evidence missing; full evidence saved to ' +
+                join(out, 't015-playback-evidence.json') + ': ' + JSON.stringify({states,media,server:T015_MEDIA_SERVER_STATS,
+                    status:evidence.status,videos:evidence.videos,hookLogTail:evidence.hookLogTail?.slice(-2500),
+                    callLogTail:evidence.callLogTail?.slice(-1500)}));
         log('T015 media counters: ' + JSON.stringify({states,media,server:T015_MEDIA_SERVER_STATS}));
     }
     const names = await evaluate('window.civ2Fs.list("/replay/out").filter((e) => !e[1]).map((e) => e[0])');

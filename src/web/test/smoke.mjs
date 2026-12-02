@@ -68,7 +68,75 @@ async function replay(send, evaluate, waitFor) {
     const replayUrl = (await evaluate('location.origin')) + '/' +
         (T015_MEDIA_TEST ? `?mediaStandalone=1&mediaAudio=${T015_V4.sha}:${T015_V4.size}` : '');
     await send('Page.navigate', {url: replayUrl});
-    await waitFor('/ended|stopped/.test(window.civ2Status || "") && window.civ2Status', 3600000, 'the replay');
+    log('T015 replay started; waiting for ended/stopped with 15s progress heartbeats (60m hard limit)');
+    const replayDeadline = performance.now() + 3600000;
+    let nextHeartbeat = performance.now() + 15000;
+    let lastHeartbeat = null;
+    while (performance.now() < replayDeadline) {
+        const status = await evaluate('window.civ2Status');
+        if (/ended|stopped/.test(status || ''))
+            break;
+        if (performance.now() >= nextHeartbeat) {
+            lastHeartbeat = await evaluate(`(() => {
+                const s = window.civ2Stats || {};
+                const m = s.t015IndependentMedia || {};
+                return {
+                    status: window.civ2Status || null,
+                    busyMs: s.busyMs || 0,
+                    resumes: s.resumes || 0,
+                    openingState: window.civ2StandaloneOpening?.state || null,
+                    mediaState: window.civ2StandaloneMedia?.state || null,
+                    openingStarted: m.openingStarted || 0,
+                    openingVideoFrames: m.openingVideoFrames || 0,
+                    openCalls: m.openCalls || 0,
+                    frameCalls: m.frameCalls || 0,
+                    audioCalls: m.audioCalls || 0,
+                    audioBytes: m.audioBytes || 0
+                };
+            })()`);
+            log('T015 replay heartbeat: ' + JSON.stringify({
+                elapsedSeconds: Math.round((performance.now() - t) / 1000),
+                game: lastHeartbeat,
+                range: T015_MEDIA_SERVER_STATS
+            }));
+            nextHeartbeat = performance.now() + 15000;
+        }
+        await sleep(250);
+    }
+    const finalStatus = await evaluate('window.civ2Status');
+    if (!/ended|stopped/.test(finalStatus || '')) {
+        const diagnostic = await evaluate(`(() => {
+            const tail = (path) => {
+                const d = window.civ2Fs?.get(path);
+                return d ? new TextDecoder().decode(d.subarray(Math.max(0, d.length - 12000))) : null;
+            };
+            return {
+                status: window.civ2Status || null,
+                stats: window.civ2Stats || null,
+                openingState: window.civ2StandaloneOpening?.state || null,
+                mediaState: window.civ2StandaloneMedia?.state || null,
+                hookLogTail: tail('/replay/out/hook.log'),
+                callLogTail: tail('/replay/out/calls.log'),
+                randLogTail: tail('/replay/out/rand.log')
+            };
+        })()`);
+        const report = {elapsedSeconds:Math.round((performance.now()-t)/1000),
+                        lastHeartbeat:lastHeartbeat,range:T015_MEDIA_SERVER_STATS,game:diagnostic};
+        writeFileSync(join(out, 't015-timeout-diagnostics.json'), JSON.stringify(report, null, 2));
+        try {
+            const shot = await send('Page.captureScreenshot', {format:'png'});
+            writeFileSync(join(out, 't015-timeout.png'), Buffer.from(shot.data, 'base64'));
+        } catch (e) {
+            log('T015 timeout screenshot unavailable: ' + e.message);
+        }
+        log('T015 timeout diagnostics saved: ' + JSON.stringify({
+            status:diagnostic.status,openingState:diagnostic.openingState,mediaState:diagnostic.mediaState,
+            hookLogTail:diagnostic.hookLogTail?.slice(-1800) || null,
+            callLogTail:diagnostic.callLogTail?.slice(-1000) || null,
+            range:T015_MEDIA_SERVER_STATS
+        }));
+        throw new Error('timed out: T015 replay after 3600s; diagnostics saved in ' + out);
+    }
     const wall = performance.now() - t;
     const st = await evaluate('window.civ2Status');
     const stats = await evaluate('window.civ2Stats');

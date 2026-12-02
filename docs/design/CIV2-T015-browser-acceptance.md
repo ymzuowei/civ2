@@ -24,7 +24,7 @@ The V3/V4 SHA and size pins are fixed in `smoke.mjs`; path environment variables
 
 ## Pass criteria
 
-The replay emits a start marker, then a progress heartbeat every 15 seconds containing elapsed wall time, game status, virtual busy time/resume count, independent Opening/media states and counters, and local Range request/byte counters. The existing 60-minute overall replay limit remains in force; on timeout, the last heartbeat is included in the error. Heartbeats are diagnostic only and do not weaken any playback assertion.
+The replay emits a start marker, then a progress heartbeat every 15 seconds containing elapsed wall time, game status, virtual busy time/resume count, independent Opening/media states and counters, and local Range request/byte counters. The existing 60-minute overall replay limit remains in force. On timeout, the harness captures the last heartbeat, game/media state, bounded tails of the replay hook/call/rand logs, and a screenshot into the D-drive job output directory. These diagnostics are private job scratch and must not be uploaded as artifacts. Heartbeats and timeout diagnostics are observational only and do not weaken any playback assertion.
 
 The replay must finish without a stopped game and report all of the following:
 

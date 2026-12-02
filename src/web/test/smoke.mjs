@@ -46,7 +46,8 @@ const log = (s) => console.log(`[${(performance.now() / 1000).toFixed(1)}s] ${s}
 // starts (main.js: window.civ2Test), its output taken from the page's file
 // system once the game has ended.
 async function replay(send, evaluate, waitFor) {
-    const out = join(ROOT, 'run', 'web-' + REPLAY);
+    const out = T015_MEDIA_TEST && process.env.CIV2_T015_OUTPUT_DIR ?
+        process.env.CIV2_T015_OUTPUT_DIR : join(ROOT, 'run', 'web-' + REPLAY);
     rmSync(out, {recursive: true, force: true});
     mkdirSync(out, {recursive: true});
     await send('Page.addScriptToEvaluateOnNewDocument', {source: `

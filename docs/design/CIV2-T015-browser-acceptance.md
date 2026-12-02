@@ -20,7 +20,7 @@ $env:CIV2_T015_V4_PATH = 'D:\DevCache\CIV2Web\MediaCache\Packs\T015-Independent-
 tools\toolchain\node\bin\node src\web\test\smoke.mjs --replay t015-independent-media 'D:\DevCache\CIV2Web\HostedReview\core-candidate-v1\files'
 ```
 
-The V3/V4 SHA and size pins are fixed in `smoke.mjs`; path environment variables only select the local files and cannot change the pins.
+The V3/V4 SHA and size pins are fixed in `smoke.mjs`; path environment variables only select the local files and cannot change the pins. The T015 replay URL explicitly selects classic graphics (`hd=0`) so a fresh headless profile does not block on the one-time interactive graphics-choice dialog; this is test determinism, not a production graphics default.
 
 ## Pass criteria
 

@@ -573,7 +573,7 @@ export async function runGame(opts) {
 
     // Explicit loopback replay diagnostics only; never exposed in normal sessions.
     const t015MediaStats = globalThis.window?.civ2TestStandaloneMedia === true && opts.stats ?
-        (opts.stats.t015IndependentMedia = {openCalls:0,frameCalls:0,audioCalls:0,audioBytes:0}) : null;
+        (opts.stats.t015IndependentMedia = {openingStarted:0,openingVideoFrames:0,openCalls:0,frameCalls:0,audioCalls:0,audioBytes:0}) : null;
     // -- the module's imports
     const host = {
         host_init: () => 1,

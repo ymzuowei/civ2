@@ -65,8 +65,12 @@ async function replay(send, evaluate, waitFor) {
                                 CIV2_CALL_LOG: '/replay/out/calls.log', CIV2_WINDIR: '/civ2', CIV2_WINE_TEXT: '1'});
         };`});
     const t = performance.now();
+    // The headless replay profile is fresh, so it has no saved graphics choice.
+    // Pin classic graphics for this test to bypass the one-time interactive
+    // first-play dialog; otherwise the game remains at "Loading the game files ..."
+    // waiting for a click that the deterministic replay cannot provide.
     const replayUrl = (await evaluate('location.origin')) + '/' +
-        (T015_MEDIA_TEST ? `?mediaStandalone=1&mediaAudio=${T015_V4.sha}:${T015_V4.size}` : '');
+        (T015_MEDIA_TEST ? `?hd=0&mediaStandalone=1&mediaAudio=${T015_V4.sha}:${T015_V4.size}` : '');
     await send('Page.navigate', {url: replayUrl});
     log('T015 replay started; waiting for ended/stopped with 15s progress heartbeats (60m hard limit)');
     const replayDeadline = performance.now() + 3600000;

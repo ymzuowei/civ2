@@ -38,7 +38,7 @@ const T015_V3 = {sha:'b6b8433f94863fc4746e1d9c9fd6f0aec42e9e782c8fa6b7af2eb255cb
 const T015_V4 = {sha:'8a58d17e96e9f17ed634ded785959a99464f60a06a562bc8204f9be3862fda0f',
                  size:76313790,path:process.env.CIV2_T015_V4_PATH ||
                  'D:/DevCache/CIV2Web/MediaCache/Packs/T015-Independent-8a58d17e96e9f17ed634ded785959a99464f60a06a562bc8204f9be3862fda0/candidate.civ2audio'};
-const T015_MEDIA_SERVER_STATS = {requests:0,bytes:0};
+const T015_MEDIA_SERVER_STATS = {requests:0,bytes:0,fullGetRejected:0};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const log = (s) => console.log(`[${(performance.now() / 1000).toFixed(1)}s] ${s}`);
 
@@ -73,12 +73,15 @@ async function replay(send, evaluate, waitFor) {
     const stats = await evaluate('window.civ2Stats');
     if (T015_MEDIA_TEST) {
         const media = stats?.t015IndependentMedia;
-        if (!media || media.openCalls < 1 || media.frameCalls < 1 ||
+        const states = await evaluate('[window.civ2StandaloneOpening?.state,window.civ2StandaloneMedia?.state]');
+        if (states[0] !== 'VERIFIED' || states[1] !== 'VERIFIED_DIRECTORY' ||
+            !media || media.openCalls < 1 || media.frameCalls < 1 ||
             media.audioCalls < 1 || media.audioBytes < 0x1000 ||
-            T015_MEDIA_SERVER_STATS.requests < 1 || T015_MEDIA_SERVER_STATS.bytes < 0x1000)
+            T015_MEDIA_SERVER_STATS.requests < 1 || T015_MEDIA_SERVER_STATS.bytes < 0x1000 ||
+            T015_MEDIA_SERVER_STATS.fullGetRejected !== 0)
             throw new Error('T015 independent media playback evidence missing: ' +
-                JSON.stringify({media,server:T015_MEDIA_SERVER_STATS}));
-        log('T015 media counters: ' + JSON.stringify({media,server:T015_MEDIA_SERVER_STATS}));
+                JSON.stringify({states,media,server:T015_MEDIA_SERVER_STATS}));
+        log('T015 media counters: ' + JSON.stringify({states,media,server:T015_MEDIA_SERVER_STATS}));
     }
     const names = await evaluate('window.civ2Fs.list("/replay/out").filter((e) => !e[1]).map((e) => e[0])');
     for (const n of names) {

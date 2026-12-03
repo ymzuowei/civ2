@@ -113,6 +113,11 @@
                  box-shadow: inset 0 0 0 1px #2f4b60; }
   #game-controls .icon-button:active { padding: 0; background: #314c60; box-shadow: none; }
   #game-controls .icon-button svg { width: 1.35rem; height: 1.35rem; display: block; }
+  #game-controls #media-download { display: grid; gap: 0.12rem; width: 9.5rem; min-width: 7rem;
+      padding: 0.12rem 0.3rem; border-left: 1px solid #888; font: 10px/1.2 sans-serif; color: #eee; }
+  #game-controls #media-download-text { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #game-controls #media-download-bar { height: 3px; background: #555; overflow: hidden; }
+  #game-controls #media-download-fill { display: block; width: 0; height: 100%; background: #9bb9c8; }
   #game-controls #audio-mute[aria-pressed="true"] { background: #772c36; color: #fff; }
   #game-controls .audio-group { position: relative; display: flex; align-items: center; gap: 0.25rem;
                                 border-left: 1px solid #888; padding-left: 0.4rem; }
@@ -296,6 +301,12 @@
     <button id="fullscreen" type="button" data-t="web.enter_fullscreen">Fullscreen</button>
     <button id="terrain-guide-open" type="button" title="Terrain &amp; resources">Terrain guide</button>
     <button id="saves-open" title="Export or import saved games" data-t="web.saves" data-t-title="web.saves_title">Saves</button>
+    </div>
+    <div id="media-download" role="group" aria-label="Additional animation audio download" hidden>
+      <span id="media-download-text">V4 0.0 MB / 0.0 MB · 0.0s</span>
+      <div id="media-download-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+        <span id="media-download-fill"></span>
+      </div>
     </div>
     <button id="controls-toggle" class="icon-button" type="button" aria-expanded="true"
             aria-controls="game-controls-content" aria-label="Collapse controls" title="Collapse controls">

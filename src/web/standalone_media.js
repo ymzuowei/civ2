@@ -9,13 +9,13 @@ const int=(n,a,b)=>Number.isSafeInteger(n)&&n>=a&&n<=b;
 const check=(v,code)=>{if(!v)throw Error(code);};
 const idOK=id=>/^(?:COUNCIL[012]|ANARCHY[012]|WONDER(?:0[0-9]|1[0-9]|2[0-7])|LAUNCH|WINWIN)$/.test(id);
 const LEGACY_FALLBACK_IDS=new Set(['WONDER03','WONDER12','WONDER26']);
-async function read(file,start,bytes){
+async function read(file,start,bytes,onProgress=null){
     check(int(start,0,file.size-1)&&int(bytes,1,Math.min(MAX,file.size-start)),'MODERN_RANGE');
-    const data=new Uint8Array(await file.slice(start,start+bytes).arrayBuffer());
+    const data=new Uint8Array(await file.slice(start,start+bytes).arrayBuffer(onProgress));
     check(data.length===bytes,'MODERN_LENGTH');return data;
 }
-async function verified(file,start,a,subtle){
-    const data=await read(file,start,a.bytes);
+async function verified(file,start,a,subtle,onProgress=null){
+    const data=await read(file,start,a.bytes,onProgress);
     const digest=Array.from(new Uint8Array(await subtle.digest('SHA-256',data)),b=>b.toString(16).padStart(2,'0')).join('');
     check(digest===a.sha256,'MODERN_DIGEST');return data;
 }
@@ -64,15 +64,54 @@ export async function readIndependentDirectory(video,companion,pin,{subtle=globa
         rows.set(id,row);
     }
     check(12+n+audioEnd===companion.size,'MODERN_PAYLOAD_LENGTH');
-    return {async load(id){
-        const row=rows.get(id);if(!row)return null;
-        const v=row.video,a=row.audio;
-        const payload=await verified(video,v.offset,v,subtle);
-        const pcm=a.mode==='pcm'?await verified(companion,12+n+a.offset,a,subtle):null;
-        const config={...v.config,description:new Uint8Array(v.config.description)};
-        check((await VideoDecoder.isConfigSupported(config)).supported,'MODERN_DECODER');
-        return {payload,pcm,config,table:v.table,clock:row.clock,audio:a};
-    },dispose(){rows.clear();video.dispose?.();companion.dispose?.();}};
+    const audioCache=new Map(),audioPending=new Map(),headerBytes=12+n;
+    let audioLoadedBytes=0,progressListener=null,prefetchStarted=0;
+    const report=(loaded,state='downloading')=>progressListener?.({
+        loaded,total:companion.size,
+        elapsedMs:prefetchStarted?Math.max(0,performance.now()-prefetchStarted):0,state
+    });
+    async function loadAudio(row){
+        const a=row.audio;
+        if(a.mode!=='pcm')return null;
+        if(audioCache.has(row.id))return audioCache.get(row.id);
+        if(audioPending.has(row.id))return audioPending.get(row.id);
+        const task=verified(companion,headerBytes+a.offset,a,subtle,(received)=>{
+            report(Math.min(companion.size,headerBytes+audioLoadedBytes+received));
+        }).then(data=>{
+            audioCache.set(row.id,data);audioLoadedBytes+=a.bytes;
+            report(Math.min(companion.size,headerBytes+audioLoadedBytes));
+            return data;
+        }).finally(()=>audioPending.delete(row.id));
+        audioPending.set(row.id,task);
+        return task;
+    }
+    return {
+        async load(id){
+            const row=rows.get(id);if(!row)return null;
+            const v=row.video,a=row.audio;
+            const [payload,pcm]=await Promise.all([
+                verified(video,v.offset,v,subtle),loadAudio(row)
+            ]);
+            const config={...v.config,description:new Uint8Array(v.config.description)};
+            check((await VideoDecoder.isConfigSupported(config)).supported,'MODERN_DECODER');
+            return {payload,pcm,config,table:v.table,clock:row.clock,audio:a};
+        },
+        async prefetchAudio(onProgress){
+            progressListener=typeof onProgress==='function'?onProgress:null;
+            prefetchStarted=performance.now();
+            report(headerBytes);
+            let failed=0;
+            for(const row of rows.values()){
+                if(row.audio.mode!=='pcm')continue;
+                try{await loadAudio(row);}
+                catch{failed++;}
+            }
+            report(failed?Math.min(companion.size,headerBytes+audioLoadedBytes):companion.size,
+                failed?'failed':'complete');
+            return {failed,loaded:Math.min(companion.size,headerBytes+audioLoadedBytes),total:companion.size};
+        },
+        dispose(){progressListener=null;audioCache.clear();audioPending.clear();rows.clear();video.dispose?.();companion.dispose?.();}
+    };
 }
 // One selected clip. Reuse an existing bounded GOP decoder between sequential
 // requests, restart on backward seek, preserve null slots and repeated draws.

@@ -812,8 +812,12 @@ void SpaceshipWindow::play_launch_video()
   launch_video_player = (AviPlayer *)player;
   str_clear((char *)video_path);
   str_append((char *)video_path,(const char *)&str_civ2_video_launch_avi);
+#ifdef __wasm__
+  if(getenv("CIV2_T015_INDEPENDENT_MEDIA")) found=1;
+  else
+#endif
   found = file_resolve_path((const char *)video_path);
-  if (found != 0) {
+  if (found != 0 && launch_video_player != 0) {
     launch_video_player->create((const char*)&str_empty_136,0x800,0,0);
     launch_video_player->set_double_size(1);
     open_result = launch_video_player->open((const char *)video_path);
@@ -821,6 +825,9 @@ void SpaceshipWindow::play_launch_video()
       if (open_result == -0x7ffbfeac) {
         popup_game((const char *)&str_vfwnotregistered_6);
       }
+      launch_video_player->scalar_destruct(1);
+      launch_video_player=0;
+      snd_sync_music_option();
       return;
     }
     surface_wnd.window.hide();

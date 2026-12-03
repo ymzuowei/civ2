@@ -67,11 +67,24 @@ export async function readIndependentDirectory(video,companion,pin,{subtle=globa
     return {async load(id){
         const row=rows.get(id);if(!row)return null;
         const v=row.video,a=row.audio;
-        const payload=await verified(video,v.offset,v,subtle);
-        const pcm=a.mode==='pcm'?await verified(companion,12+n+a.offset,a,subtle):null;
-        const config={...v.config,description:new Uint8Array(v.config.description)};
-        check((await VideoDecoder.isConfigSupported(config)).supported,'MODERN_DECODER');
-        return {payload,pcm,config,table:v.table,clock:row.clock,audio:a};
+        let stage='video-payload';
+        try{
+            const payload=await verified(video,v.offset,v,subtle);
+            stage='audio-payload';
+            const pcm=a.mode==='pcm'?await verified(companion,12+n+a.offset,a,subtle):null;
+            const config={...v.config,description:new Uint8Array(v.config.description)};
+            stage='decoder-config';
+            const support=await VideoDecoder.isConfigSupported(config);
+            if(!support.supported)throw Error('MODERN_DECODER');
+            return {payload,pcm,config,table:v.table,clock:row.clock,audio:a};
+        }catch(error){
+            if(globalThis.window?.civ2TestStandaloneMedia===true)
+                console.warn('T015_MODERN_LOAD_FAILURE',JSON.stringify({
+                    id,stage,reason:error?.message||String(error),
+                    codec:v.config?.codec,width:v.config?.codedWidth,height:v.config?.codedHeight
+                }));
+            throw error;
+        }
     },dispose(){rows.clear();video.dispose?.();companion.dispose?.();}};
 }
 // One selected clip. Reuse an existing bounded GOP decoder between sequential
@@ -92,7 +105,14 @@ export function createIndependentPlayer(directory,{makeRange=createCouncilRange,
                 clip=c;const a=c.audio;
                 return [canvas.width,canvas.height,c.clock.scale,c.clock.rate,c.clock.slotToPicture.length,
                     ...(a.mode==='pcm'?[a.channels,a.sampleRate,a.bits,a.scale,a.rate,a.frames,a.bytes]:[0,0,0,0,0,0,0])];
-            }catch{if(token===epoch)close();return false;}
+            }catch(error){
+                if(token===epoch){
+                    if(globalThis.window?.civ2TestStandaloneMedia===true)
+                        console.warn('T015_MODERN_OPEN_FAILURE',JSON.stringify({id,reason:error?.message||String(error)}));
+                    close();
+                }
+                return false;
+            }
         },
         audio(offset,dst){
             if(!clip?.pcm||!int(offset,0,clip.pcm.length)||dst.length>clip.pcm.length-offset)return false;

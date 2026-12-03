@@ -101,7 +101,7 @@ export function serve(opts = {}) {
             }
             const start = Number(match[1]), end = Number(match[2]);
             if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 ||
-                end < start || end >= size || end-start+1 > 8*1024*1024) {
+                end < start || end >= size || end-start+1 > 64*1024*1024) {
                 res.writeHead(416,{'Content-Range':`bytes */${size}`}).end();
                 return;
             }

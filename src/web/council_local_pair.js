@@ -232,7 +232,7 @@ export async function openLocalRangePack({fetcher=globalThis.fetch,timeoutMs=500
     let disposed=false;
     return {size,...(localPin?{verifiedLocalSha:localPin.sha}:{}),...(remotePin?{verifiedMediaSha:remotePin.sha}:{}),slice(start,end=size){
         if(disposed||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end<=start||end>size||end-start>MAX)throw Error('LOCAL_PACK_RANGE');
-        const read=()=>request('GET','bytes='+start+'-'+(end-1),async r=>{
+        const read=(onProgress=null)=>request('GET','bytes='+start+'-'+(end-1),async r=>{
             const n=end-start;
             if(disposed||r.status!==206||r.headers.get('Content-Range')!=='bytes '+start+'-'+(end-1)+'/'+size||
                r.headers.get('Content-Length')!==String(n)||!r.body||(hosted&&(r.headers.get('X-Civ2-Media-SHA256')!==hosted.sha||r.headers.get('X-Civ2-Media-Schema')!=='3'))||
@@ -242,12 +242,12 @@ export async function openLocalRangePack({fetcher=globalThis.fetch,timeoutMs=500
             try{
                 while(true){const {done,value}=await reader.read();if(done)break;
                     if(disposed||at+value.byteLength>n)throw Error('LOCAL_PACK_RANGE');
-                    out.set(value,at);at+=value.byteLength;}
+                    out.set(value,at);at+=value.byteLength;onProgress?.(at,n);}
                 if(at!==n||disposed)throw Error('LOCAL_PACK_RANGE');
                 return out.buffer;
             }finally{await reader.cancel().catch(()=>{});reader.releaseLock();}
         });
-        return {arrayBuffer:read,async text(){return new TextDecoder().decode(await read());}};
+        return {arrayBuffer(onProgress){return read(onProgress);},async text(){return new TextDecoder().decode(await read());}};
     },dispose(){disposed=true;}};
 }
 

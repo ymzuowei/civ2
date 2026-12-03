@@ -70,7 +70,7 @@ async function replay(send, evaluate, waitFor) {
     // first-play dialog; otherwise the game remains at "Loading the game files ..."
     // waiting for a click that the deterministic replay cannot provide.
     const replayUrl = (await evaluate('location.origin')) + '/' +
-        (T015_MEDIA_TEST ? `?hd=0&mediaStandalone=1&mediaAudio=${T015_V4.sha}:${T015_V4.size}` : '');
+        (T015_MEDIA_TEST ? `?hd=0&mediaStandalone=1&mediaAudio=${T015_V4.sha}:${T015_V4.size}&councilTrace=1&intro=diagnose` : '');
     await send('Page.navigate', {url: replayUrl});
     log('T015 replay navigation submitted');
 

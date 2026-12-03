@@ -47,3 +47,12 @@ A successful replay is necessary evidence for independent playback, but does not
 The additional replay opt-in is accepted only when both the explicit test flag and localhost/127.0.0.1 are present. It does not relax hosted pin validation, enable query-string media selection on public hosts, or change ordinary replay behavior. The test server exposes only the two fixed local pack routes and rejects full-pack GETs.
 
 All build caches and temporary test files must remain on D:. The invoking CI job must clean its job-specific scratch/profile/output directories at completion; do not clean the trusted candidate or immutable media-pack directories.
+
+
+## V4 background audio prefetch (T015)
+
+- The V4 companion contains PCM/clock entries for converted in-game clips; it has no OPENING entry. Opening playback remains on the existing V3 opening path and must not wait for V4.
+- After the authenticated V3/V4 directory is verified, start a sequential background prefetch of the V4 PCM payloads. Do not fetch V3 clip payloads as part of this task and do not alter the Public Demo's existing first-install resource strategy.
+- The player and prefetch share one in-flight/cache entry per logical clip. If gameplay requests a clip during prefetch, it joins that request; a verified PCM payload is retained for the current page session and must not be fetched twice.
+- Report actual streamed V4 bytes, total V4 pack bytes, and elapsed time in the compact upper-right controls area. Hide the indicator only after every PCM entry has passed its digest check. On any failed entry, retain an incomplete status rather than claiming completion.
+- Acceptance: opening playback starts independently of V4 completion; game initialization and controls remain responsive during prefetch; already-prefetched clips open without a second V4 request; a clip opened while its V4 range is downloading does not cause a duplicate range request; completion hides the indicator; V3 requests and all non-media gameplay behavior remain unchanged.

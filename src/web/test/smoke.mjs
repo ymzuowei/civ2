@@ -162,6 +162,7 @@ async function replay(send, evaluate, waitFor) {
                 stats: window.civ2Stats || null,
                 openingState: window.civ2StandaloneOpening?.state || null,
                 mediaState: window.civ2StandaloneMedia?.state || null,
+                modernMediaFailure: window.civ2ModernMediaFailure || null,
                 hookLogTail: tail('/replay/out/hook.log'),
                 callLogTail: tail('/replay/out/calls.log'),
                 randLogTail: tail('/replay/out/rand.log')
@@ -248,7 +249,7 @@ async function replay(send, evaluate, waitFor) {
         if (!passed)
             throw new Error('T015 independent media playback evidence missing; full evidence saved to ' +
                 join(out, 't015-playback-evidence.json') + ': ' + JSON.stringify({states,media,server:T015_MEDIA_SERVER_STATS,
-                    status:evidence.status,videos:evidence.videos,hookLogTail:evidence.hookLogTail?.slice(-2500),
+                    status:evidence.status,videos:evidence.videos,modernMediaFailure:evidence.modernMediaFailure,hookLogTail:evidence.hookLogTail?.slice(-2500),
                     callLogTail:evidence.callLogTail?.slice(-1500)}));
         log('T015 media counters: ' + JSON.stringify({states,media,server:T015_MEDIA_SERVER_STATS}));
     }

@@ -107,6 +107,7 @@ static HRESULT modern_open(PAVIFILE *pf,const char *id)
     int status;
     if(modern_owner||media_trial_owner) return AVIERR_FILEOPEN;
     status=host_modern_open(id,v);
+    if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-host-open id=%s status=%d\\n",id,status);
     if(status==2) return AVIERR_NODATA; /* known non-converted clip: legacy only */
     if(status!=1) return AVIERR_FILEOPEN;
     if(!v[0]||v[0]>1024||!v[1]||v[1]>768||!v[2]||v[2]>v[3]||

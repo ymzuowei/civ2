@@ -64,24 +64,26 @@ export async function readIndependentDirectory(video,companion,pin,{subtle=globa
         rows.set(id,row);
     }
     check(12+n+audioEnd===companion.size,'MODERN_PAYLOAD_LENGTH');
-    const audioCache=new Map(),audioPending=new Map(),headerBytes=12+n;
+    const audioCache=new Map(),audioPending=new Map(),audioInFlightBytes=new Map(),headerBytes=12+n;
     let audioLoadedBytes=0,progressListener=null,prefetchStarted=0;
     const report=(loaded,state='downloading')=>progressListener?.({
         loaded,total:companion.size,
         elapsedMs:prefetchStarted?Math.max(0,performance.now()-prefetchStarted):0,state
     });
+    const transferred=()=>headerBytes+audioLoadedBytes+[...audioInFlightBytes.values()].reduce((sum,n)=>sum+n,0);
     async function loadAudio(row){
         const a=row.audio;
         if(a.mode!=='pcm')return null;
         if(audioCache.has(row.id))return audioCache.get(row.id);
         if(audioPending.has(row.id))return audioPending.get(row.id);
         const task=verified(companion,headerBytes+a.offset,a,subtle,(received)=>{
-            report(Math.min(companion.size,headerBytes+audioLoadedBytes+received));
+            audioInFlightBytes.set(row.id,received);
+            report(Math.min(companion.size,transferred()));
         }).then(data=>{
-            audioCache.set(row.id,data);audioLoadedBytes+=a.bytes;
-            report(Math.min(companion.size,headerBytes+audioLoadedBytes));
+            audioInFlightBytes.delete(row.id);audioCache.set(row.id,data);audioLoadedBytes+=a.bytes;
+            report(Math.min(companion.size,transferred()));
             return data;
-        }).finally(()=>audioPending.delete(row.id));
+        }).finally(()=>{audioInFlightBytes.delete(row.id);audioPending.delete(row.id);});
         audioPending.set(row.id,task);
         return task;
     }
@@ -151,6 +153,7 @@ export function createIndependentPlayer(directory,{makeRange=createCouncilRange,
                 return {rgba:ctx.getImageData(0,0,canvas.width,canvas.height).data};
             }catch{if(token===epoch)close();return null;}finally{busy=false;}
         },
+        prefetchAudio(onProgress){return directory.prefetchAudio(onProgress);},
         close,dispose(){close();directory.dispose();}
     };
 }

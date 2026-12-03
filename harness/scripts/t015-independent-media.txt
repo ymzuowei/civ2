@@ -43,11 +43,11 @@ shot 12-map
 call council_show 516570 1 0
 wait 2000
 shot t015-council
-click 102 229            # Military advisor speaks; canonical m-council trigger.
+click 52 172             # Military button center, matching harness/media/m-council.txt.
 wait 3000
 shot t015-council-advisor
 wait 6000
 shot t015-council-advisor-late
-click 299 364            # Close Council dialog.
+click 249 306            # Cancel button center, matching harness/media/m-council.txt.
 wait 1000
 quit

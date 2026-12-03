@@ -964,6 +964,22 @@ async function play(store) {
                 }
             });
             window.civ2StandaloneMedia={state:'VERIFIED_DIRECTORY'};
+            const updateV4Progress=p=>{
+                const panel=$('media-download');
+                if(!panel)return;
+                if(p.state==='complete'){panel.hidden=true;return;}
+                panel.hidden=false;
+                const pct=p.total?Math.min(100,p.loaded/p.total*100):0;
+                $('media-download-fill').style.width=pct.toFixed(1)+'%';
+                $('media-download-bar').setAttribute('aria-valuenow',String(Math.round(pct)));
+                const mb=n=>(n/1048576).toFixed(1)+' MB';
+                $('media-download-text').textContent=p.state==='failed'
+                    ? 'V4 download incomplete · '+mb(p.loaded)+' / '+mb(p.total)
+                    : 'V4 '+mb(p.loaded)+' / '+mb(p.total)+' · '+(p.elapsedMs/1000).toFixed(1)+'s';
+            };
+            independentMedia.prefetchAudio(updateV4Progress).catch(e=>{
+                window.civ2StandaloneMedia={state:'PREFETCH_FAILED',reason:String(e?.message||e).slice(0,80)};
+            });
         }catch(e){video?.dispose();audio?.dispose();window.civ2StandaloneMedia={state:'UNAVAILABLE'};
             console.warn('Standalone media:',e.message);}
     }

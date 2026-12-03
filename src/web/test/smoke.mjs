@@ -212,6 +212,25 @@ async function replay(send, evaluate, waitFor) {
                 randLogTail: tail('/replay/out/rand.log')
             };
         })()`);
+        // Preserve the three Council checkpoints even when the media assertion fails.
+        // These are Native replay screenshots from the virtual filesystem, not the
+        // final browser page screenshot (which may already have returned to setup).
+        const councilShots = ['t015-council.bmp', 't015-council-advisor.bmp', 't015-council-advisor-late.bmp'];
+        for (const name of councilShots) {
+            const b64 = await evaluate(`(() => {
+                const d = window.civ2Fs?.get('/replay/out/${name}');
+                if (!d) return null;
+                let s = '';
+                for (let i = 0; i < d.length; i += 32768) s += String.fromCharCode(...d.subarray(i, i + 32768));
+                return btoa(s);
+            })()`);
+            if (b64) writeFileSync(join(out, name), Buffer.from(b64, 'base64'));
+        }
+        const retainedCouncilShots = councilShots.filter(name => existsSync(join(out, name)));
+        writeFileSync(join(out, 't015-council-screenshots.json'), JSON.stringify({
+            retained: retainedCouncilShots,
+            missing: councilShots.filter(name => !retainedCouncilShots.includes(name))
+        }, null, 2));
         const passed = states[0] === 'VERIFIED' && states[1] === 'VERIFIED_DIRECTORY' &&
             media && media.openingStarted >= 1 && media.openingVideoFrames >= 1 &&
             media.openCalls >= 1 && media.frameCalls >= 1 &&

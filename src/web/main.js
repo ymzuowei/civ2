@@ -957,7 +957,12 @@ async function play(store) {
                 video=await openLocalRangePack({standaloneLocal:true,timeoutMs:30000});
                 audio=await openLocalRangePack({standaloneAudio:pin,timeoutMs:30000});
             }
-            independentMedia=createIndependentPlayer(await readIndependentDirectory(video,audio,pin,{videoPin}));
+            independentMedia=createIndependentPlayer(await readIndependentDirectory(video,audio,pin,{videoPin}),{
+                onError:(id,error)=>{
+                    if(query.get('intro')==='diagnose')
+                        window.civ2ModernMediaFailure={id,reason:String(error?.message||error||'unknown').slice(0,160)};
+                }
+            });
             window.civ2StandaloneMedia={state:'VERIFIED_DIRECTORY'};
         }catch(e){video?.dispose();audio?.dispose();window.civ2StandaloneMedia={state:'UNAVAILABLE'};
             console.warn('Standalone media:',e.message);}

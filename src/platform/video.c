@@ -237,7 +237,9 @@ HRESULT WINAPI AVIFileOpenA(PAVIFILE *pf, LPCSTR name, UINT mode, LPCLSID handle
 #ifdef __wasm__
     char modern_id[16];
     if(modern_name(name,modern_id)){
+        if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-open id=%s\\n",modern_id);
         HRESULT modern_result=modern_open(pf,modern_id);
+        if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-open-result id=%s hr=%08lx\\n",modern_id,(unsigned long)modern_result);
         if(modern_result!=AVIERR_NODATA) return modern_result;
         /* Only the explicitly classified, not-yet-converted exceptions may
            reach the original file parser. Missing/bad converted media fails closed. */

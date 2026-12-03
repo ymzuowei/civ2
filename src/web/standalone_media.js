@@ -76,7 +76,7 @@ export async function readIndependentDirectory(video,companion,pin,{subtle=globa
 }
 // One selected clip. Reuse an existing bounded GOP decoder between sequential
 // requests, restart on backward seek, preserve null slots and repeated draws.
-export function createIndependentPlayer(directory,{makeRange=createCouncilRange,makeCanvas=()=>document.createElement('canvas')}={}){
+export function createIndependentPlayer(directory,{makeRange=createCouncilRange,makeCanvas=()=>document.createElement('canvas'),onError=null}={}){
     let clip=null,range=null,canvas=null,ctx=null,last=-1,epoch=0,busy=false;
     const close=()=>{epoch++;range?.close();range=null;clip=null;last=-1;
         if(canvas){canvas.width=0;canvas.height=0;}canvas=ctx=null;};
@@ -92,7 +92,7 @@ export function createIndependentPlayer(directory,{makeRange=createCouncilRange,
                 clip=c;const a=c.audio;
                 return [canvas.width,canvas.height,c.clock.scale,c.clock.rate,c.clock.slotToPicture.length,
                     ...(a.mode==='pcm'?[a.channels,a.sampleRate,a.bits,a.scale,a.rate,a.frames,a.bytes]:[0,0,0,0,0,0,0])];
-            }catch{if(token===epoch)close();return false;}
+            }catch(error){if(token===epoch){try{onError?.(id,error);}catch{}close();}return false;}
         },
         audio(offset,dst){
             if(!clip?.pcm||!int(offset,0,clip.pcm.length)||dst.length>clip.pcm.length-offset)return false;

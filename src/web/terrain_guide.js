@@ -71,7 +71,7 @@ export function guideLabels(lang) {
         classicUnavailable: '未找到原版 TERRAIN1/TERRAIN2，请检查已导入的游戏文件。',
         hdUnavailable: '当前浏览器尚未缓存 HD 地形包；原版图样仍可查看。',
         hdCacheError: 'HD 缓存校验或重建失败：',
-        hdMissingKeys: 'HD 图集缺少 {count} 个指南所需图块。',
+        hdMissingKeys: 'HD 图集缺少 {count} 个指南所需图块（示例：{sample}）。',
         hdRenderError: 'HD 图块解码或绘制失败：',
         state: {base: '未改造', irrigation: '灌溉（第一次 I）', farmland: '农场（第二次 I）'},
         note: '真实图样裁切及代表性叠加预览；不是包含全部邻接、河流或城市效果的游戏截图。',
@@ -83,7 +83,7 @@ export function guideLabels(lang) {
         classicUnavailable: 'Original TERRAIN1/TERRAIN2 not found in imported game files.',
         hdUnavailable: 'HD art is not cached in this browser; original tiles remain available.',
         hdCacheError: 'HD cache validation or rebuild failed: ',
-        hdMissingKeys: '{count} HD atlas entries required by the guide are missing.',
+        hdMissingKeys: '{count} HD atlas entries required by the guide are missing (examples: {sample}).',
         hdRenderError: 'HD tile decode or draw failed: ',
         state: {base: 'Unimproved', irrigation: 'Irrigation (first I)', farmland: 'Farmland (second I)'},
         note: 'Real source sprites and representative composites, not full neighbor-aware gameplay screenshots.',
@@ -342,7 +342,8 @@ export function installTerrainGuide(store, lang) {
                 ? text.hdCacheError + hdResult.error.message : text.hdUnavailable);
             else {
                 const absent = guideHdKeys().filter((key) => !hd.has(key));
-                if (absent.length) missing.push(text.hdMissingKeys.replace('{count}', String(absent.length)));
+                if (absent.length) missing.push(text.hdMissingKeys.replace('{count}', String(absent.length))
+                    .replace('{sample}', absent.slice(0, 2).join(', ')));
             }
             status.textContent = missing.join(' ');
             await render('terrain');

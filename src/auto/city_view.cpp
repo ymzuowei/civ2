@@ -1040,6 +1040,12 @@ void WonderMovieWindow::play()
       else if (open_result == -0x7ffbfeac) {
         popup_game((const char *)&str_vfwnotregistered_5);
       }
+      else {
+        /* In independent-media mode the three documented Wonder exceptions
+           may have no AVI fallback. Report the failure instead of silently
+           leaving the player window unshown and returning with no feedback. */
+        popup_game("The wonder movie could not be opened.");
+      }
     }
   }
   return;

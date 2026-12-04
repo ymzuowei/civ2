@@ -8,14 +8,15 @@ const v={offset:40,bytes:2,sha256:hash(payload),
     config:{codec:'avc1.42001e',codedWidth:2,codedHeight:2,description:[1,66,0,30,255,225,0]},
     table:{nativeStart:0,samples:[{ptsUs:0,durationUs:66667,offset:0,size:1,key:true},
         {ptsUs:66667,durationUs:66667,offset:1,size:1,key:false}]}};
-const clock={nativeStart:0,scale:1,rate:15,durationUs:200000,slotToPicture:[0,null,1]};
+const clock={nativeStart:0,scale:1,rate:15,durationUs:133333,slotToPicture:[0,1]};
 const audio={mode:'pcm',channels:1,sampleRate:22050,bits:8,scale:1,rate:22050,frames:4,bytes:4,sha256:hash(pcm),offset:0};
 const encode=new TextEncoder();
 const video={verifiedLocalSha:STANDALONE_LOCAL_PACK.sha,size:STANDALONE_LOCAL_PACK.size,
-    slice(a,b){assert.deepEqual([a,b],[40,42]);return new Blob([payload]);},dispose(){}};
+    slice(a,b){assert.equal(b-a,2);assert.ok(a===40||a===42);return new Blob([payload]);},dispose(){}};
 function companion(row){
+    const rows=Array.isArray(row)?row:[row];
     const header=encode.encode(JSON.stringify({schema:1,scope:'STANDALONE_NATIVE_EVENTS',
-        videoPack:{sha256:video.verifiedLocalSha,bytes:video.size},clips:[row]}));
+        videoPack:{sha256:video.verifiedLocalSha,bytes:video.size},clips:rows}));
     const prefix=new Uint8Array(12);prefix.set(encode.encode('CIV2A01\n'));
     new DataView(prefix.buffer).setUint32(8,header.length,true);
     const blob=new Blob([prefix,header,pcm]),pin={sha:'a'.repeat(64),size:blob.size};
@@ -25,11 +26,21 @@ const originalDecoder=globalThis.VideoDecoder;
 globalThis.VideoDecoder={isConfigSupported:async()=>({supported:true})};
 try{
     const row={id:'COUNCIL0',video:v,clock,audio};
-    const [file,pin]=companion(row);
+    const wonderRow={id:'WONDER03',video:{...v,offset:42},
+        clock:{...clock,durationUs:200000,slotToPicture:[0,null,1]},
+        audio:{mode:'verified-silent'}};
+    wonderRow.video.table={nativeStart:0,samples:[
+        {ptsUs:0,durationUs:133333,offset:0,size:1,key:true},
+        {ptsUs:133333,durationUs:66667,offset:1,size:1,key:false}]};
+    const [file,pin]=companion([row,wonderRow]);
     const dir=await readIndependentDirectory(video,file,pin,{subtle:webcrypto.subtle});
     assert.equal(await dir.load('COUNCIL1'),null);
     const c=await dir.load('COUNCIL0');
     assert.deepEqual(c.payload,payload);assert.deepEqual(c.pcm,pcm);
+    const wonder=await dir.load('WONDER03');
+    assert.deepEqual(wonder.payload,payload);
+    assert.equal(wonder.pcm,null);
+    assert.deepEqual(wonder.clock.slotToPicture,[0,null,1]);
     const requests=[];let closed=0,drawn=-1;
     const player=createIndependentPlayer(dir,{makeRange:({first,last})=>{
         requests.push([first,last]);return {async present(i,draw){draw(i);},close(){closed++;}};

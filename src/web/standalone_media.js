@@ -51,9 +51,21 @@ export async function readIndependentDirectory(video,companion,pin,{subtle=globa
             Math.abs(c.durationUs-c.slotToPicture.length*c.scale/c.rate*1e6)<=1,'MODERN_DURATION');
         planCouncilSeek(table,0,v.bytes);
         planCouncilSeek(table,picture-1,v.bytes);
-        const tick=c.scale/c.rate*1e6;
-        for(let i=0;i<picture;i++)check(Math.abs(table.samples[i].ptsUs-i*tick)<=1000&&
-            Math.abs(table.samples[i].durationUs-tick)<=1000,'MODERN_DENSE_CLOCK');
+        // Sparse V3 clips retain native slot timing. A picture may span
+        // empty native slots; validating against dense picture indices rejects
+        // the entire shared directory (including otherwise valid Council clips).
+        const tick=c.scale/c.rate*1e6, pictureStarts=new Array(picture);
+        for(let slot=0;slot<c.slotToPicture.length;slot++){
+            const index=c.slotToPicture[slot];
+            if(index!==null)pictureStarts[index]=slot;
+        }
+        check(pictureStarts.every(Number.isSafeInteger),'MODERN_SLOT_STARTS');
+        for(let i=0;i<picture;i++){
+            const next=i+1<picture?pictureStarts[i+1]:c.slotToPicture.length;
+            check(Math.abs(table.samples[i].ptsUs-pictureStarts[i]*tick)<=1000&&
+                Math.abs(table.samples[i].durationUs-(next-pictureStarts[i])*tick)<=1000,
+                'MODERN_NATIVE_CLOCK');
+        }
         if(a?.mode==='pcm'){
             check([1,2].includes(a.channels)&&[8,16].includes(a.bits)&&int(a.sampleRate,4000,48000)&&
                 int(a.scale,1,0xffffffff)&&int(a.rate,1,0xffffffff)&&a.rate/a.scale===a.sampleRate&&

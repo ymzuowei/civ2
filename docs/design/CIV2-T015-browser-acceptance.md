@@ -47,3 +47,10 @@ A successful replay is necessary evidence for independent playback, but does not
 The additional replay opt-in is accepted only when both the explicit test flag and localhost/127.0.0.1 are present. It does not relax hosted pin validation, enable query-string media selection on public hosts, or change ordinary replay behavior. The test server exposes only the two fixed local pack routes and rejects full-pack GETs.
 
 All build caches and temporary test files must remain on D:. The invoking CI job must clean its job-specific scratch/profile/output directories at completion; do not clean the trusted candidate or immutable media-pack directories.
+
+
+## Wonder clip coverage and missing-media behavior
+
+Wonder IDs are zero-based: `WONDER12` is Magellan's Expedition (the 13th Wonder), not `WONDER13`. The current historical V3 candidate omits exactly `WONDER03`, `WONDER12`, and `WONDER26`; until a new paired V3/V4 candidate passes the targeted source and PCM/clock qualification, these three remain explicit legacy-AVI exceptions. In an AVI-free Game Core they must produce a visible "Wonder movie could not be opened" message and return to gameplay without entering a stuck modal/player state.
+
+After a new V3/V4 candidate is built, the local acceptance must explicitly request all three logical IDs and verify actual frames, PCM audio, native slot clock, skip/end callback, and return to gameplay. `WONDER13` (Shakespeare's Theatre) is a known working control and must remain PASS. No source AVI may be copied into the AVI-free Game Core, and no existing V3/V4 candidate is overwritten.

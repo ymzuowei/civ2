@@ -52,8 +52,24 @@ export async function readIndependentDirectory(video,companion,pin,{subtle=globa
         planCouncilSeek(table,0,v.bytes);
         planCouncilSeek(table,picture-1,v.bytes);
         const tick=c.scale/c.rate*1e6;
-        for(let i=0;i<picture;i++)check(Math.abs(table.samples[i].ptsUs-i*tick)<=1000&&
-            Math.abs(table.samples[i].durationUs-tick)<=1000,'MODERN_DENSE_CLOCK');
+        // The AVC sample table is dense in picture indices, but the native
+        // game clock may contain null slots. Preserve those gaps: each picture
+        // starts at its first native slot and lasts until the next picture's
+        // native slot (or the end of the native timeline).
+        const pictureStarts=Array(picture).fill(-1);
+        for(let slot=0;slot<c.slotToPicture.length;slot++){
+            const index=c.slotToPicture[slot];
+            if(index!==null&&pictureStarts[index]===-1)pictureStarts[index]=slot;
+        }
+        check(pictureStarts.every(slot=>int(slot,0,c.slotToPicture.length-1)),
+            'MODERN_PICTURE_STARTS');
+        for(let i=0;i<picture;i++){
+            const nextStart=i+1<picture?pictureStarts[i+1]:c.slotToPicture.length;
+            const expectedPts=pictureStarts[i]*tick;
+            const expectedDuration=(nextStart-pictureStarts[i])*tick;
+            check(Math.abs(table.samples[i].ptsUs-expectedPts)<=1000&&
+                Math.abs(table.samples[i].durationUs-expectedDuration)<=1000,'MODERN_DENSE_CLOCK');
+        }
         if(a?.mode==='pcm'){
             check([1,2].includes(a.channels)&&[8,16].includes(a.bits)&&int(a.sampleRate,4000,48000)&&
                 int(a.scale,1,0xffffffff)&&int(a.rate,1,0xffffffff)&&a.rate/a.scale===a.sampleRate&&

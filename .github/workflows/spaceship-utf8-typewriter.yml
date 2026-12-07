@@ -5,7 +5,12 @@ on:
     paths:
       - "src/auto/spaceship.cpp"
       - "src/include/utf8.h"
+      - "src/platform/text.c"
       - "src/host/host_sdl.c"
+      - "data/native/lang/**"
+      - "data/native/fonts/**"
+      - "tools/lang_fonts.py"
+      - "tests/lang_test.py"
       - "tests/spaceship_typewriter_utf8_test.cpp"
       - "tests/spaceship_utf8_typewriter_test.py"
       - "tests/source_probe.py"
@@ -47,6 +52,19 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Regenerate the language font subsets from pinned OFL sources
+        run: python3 tools/lang_fonts.py
+      - name: Verify every UTF-8 translation glyph is present in both font families
+        run: |
+          python3 tools/lang_fonts.py --check
+          python3 tests/lang_test.py
+      - name: Preserve generated CJK fonts for the Windows link job
+        uses: actions/upload-artifact@v7
+        with:
+          name: civ2-language-fonts-utf8-pr44
+          path: data/native/fonts/
+          if-no-files-found: error
+          retention-days: 1
       - name: Fetch pinned WASI SDK and WABT
         run: sh tools/fetch-toolchain.sh
       - name: Compile the game and platform layer to portable C
@@ -64,6 +82,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
+      - name: Restore generated CJK font resources
+        uses: actions/download-artifact@v8
+        with:
+          name: civ2-language-fonts-utf8-pr44
+          path: data/native/fonts/
       - name: Restore generated game C
         uses: actions/download-artifact@v8
         with:

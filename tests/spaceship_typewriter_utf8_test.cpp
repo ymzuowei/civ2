@@ -26,6 +26,11 @@ int main()
     assert(spaceship_typewriter_copy_char(cjk, 6, out, sizeof out) == 4);
     assert(std::memcmp(out, "\xf0\x9f\x9a\x80", 4) == 0 && out[4] == 0);
 
+    // Escaped UTF-8 characters include U8_ESC plus the complete code point.
+    const unsigned char escaped[] = {U8_ESC, 0xf0, 0x9f, 0x9a, 0x80, 0};
+    assert(spaceship_typewriter_copy_char(escaped, 0, out, sizeof out) == 5);
+    assert(std::memcmp(out, escaped, 5) == 0 && out[5] == 0);
+
     // Legacy code pages deliberately retain the original one-byte cadence.
     plat_text_utf8 = 0;
     assert(spaceship_typewriter_copy_char(cjk, 0, out, sizeof out) == 1);

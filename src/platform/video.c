@@ -107,6 +107,7 @@ static HRESULT modern_open(PAVIFILE *pf,const char *id)
     int status;
     if(modern_owner||media_trial_owner) return AVIERR_FILEOPEN;
     status=host_modern_open(id,v);
+    if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-host-open id=%s status=%d\\n",id,status);
     if(status==2) return AVIERR_NODATA; /* known non-converted clip: legacy only */
     if(status!=1) return AVIERR_FILEOPEN;
     if(!v[0]||v[0]>1024||!v[1]||v[1]>768||!v[2]||v[2]>v[3]||
@@ -236,7 +237,9 @@ HRESULT WINAPI AVIFileOpenA(PAVIFILE *pf, LPCSTR name, UINT mode, LPCLSID handle
 #ifdef __wasm__
     char modern_id[16];
     if(modern_name(name,modern_id)){
+        if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-open id=%s\\n",modern_id);
         HRESULT modern_result=modern_open(pf,modern_id);
+        if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-open-result id=%s hr=%08lx\\n",modern_id,(unsigned long)modern_result);
         if(modern_result!=AVIERR_NODATA) return modern_result;
         /* Only the explicitly classified, not-yet-converted exceptions may
            reach the original file parser. Missing/bad converted media fails closed. */

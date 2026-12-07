@@ -1,7 +1,7 @@
 // CIV2-H021: reference-only terrain guide using the player's own classic
 // TERRAIN1/TERRAIN2 sheets and the exact pinned HD pack already in IndexedDB.
 // Never downloads a second HD pack, modifies game files, or changes a save.
-import {packIndex, CHUNK} from './hdpack.js';
+import {packIndex, CHUNK, KEEP, prunePack, keepPruned} from './hdpack.js';
 
 export const TERRAIN_ROWS = [
     ['沙漠', 'Desert', '绿洲', 'Oasis', '沙漠石油', 'Desert Oil'],
@@ -31,6 +31,11 @@ const landDetail = (index) => {
 };
 export const hdKey = (s) =>
     'crop/file/' + s.sheet + '/' + [s.x, s.y, s.w, s.h].join(',');
+
+export function guideHdKeys() {
+    return [...new Set(['terrain', 'resources', 'improvements'].flatMap((section) =>
+        guideRows(section).flatMap((row) => row.layers.map(hdKey))))];
+}
 
 // A guide row is a source-art *example*, not a complete native adjacency render.
 export function guideRows(section) {
@@ -65,6 +70,9 @@ export function guideLabels(lang) {
         classic: '原版 UI', hd: '高清 UI', loading: '正在读取已导入的游戏素材…',
         classicUnavailable: '未找到原版 TERRAIN1/TERRAIN2，请检查已导入的游戏文件。',
         hdUnavailable: '当前浏览器尚未缓存 HD 地形包；原版图样仍可查看。',
+        hdCacheError: 'HD 缓存校验或重建失败：',
+        hdMissingKeys: 'HD 图集缺少 {count} 个指南所需图块（示例：{sample}）。',
+        hdRenderError: 'HD 图块解码或绘制失败：',
         state: {base: '未改造', irrigation: '灌溉（第一次 I）', farmland: '农场（第二次 I）'},
         note: '真实图样裁切及代表性叠加预览；不是包含全部邻接、河流或城市效果的游戏截图。',
         caution: '平原和草原在灌溉/农场后仍是不同地形。相同的 HD 农业覆盖图样可能遮挡底色。',
@@ -74,6 +82,9 @@ export function guideLabels(lang) {
         classic: 'Original UI', hd: 'HD UI', loading: 'Reading your existing game artwork…',
         classicUnavailable: 'Original TERRAIN1/TERRAIN2 not found in imported game files.',
         hdUnavailable: 'HD art is not cached in this browser; original tiles remain available.',
+        hdCacheError: 'HD cache validation or rebuild failed: ',
+        hdMissingKeys: '{count} HD atlas entries required by the guide are missing (examples: {sample}).',
+        hdRenderError: 'HD tile decode or draw failed: ',
         state: {base: 'Unimproved', irrigation: 'Irrigation (first I)', farmland: 'Farmland (second I)'},
         note: 'Real source sprites and representative composites, not full neighbor-aware gameplay screenshots.',
         caution: 'Plains and Grassland stay distinct after improvements. Shared HD field overlays may hide their base colors.',
@@ -108,10 +119,26 @@ async function classicSheets(store, urls) {
 // Read only the necessary four-MiB chunks of the already-cached/pruned HD
 // pack. Do not fetch the 250-MB original art pack from the network.
 export async function cachedHdReader(store) {
-    const [meta, info] = await Promise.all([store.hdGet('pruned'), store.hdGet('info')]);
+    let [meta, info] = await Promise.all([store.hdGet('pruned'), store.hdGet('info')]);
     if (!meta || !info || meta.sha256 !== info.sha256 || meta.at !== info.at ||
-        !Number.isInteger(meta.size) || meta.size <= 0)
+        !Number.isSafeInteger(meta.size) || meta.size <= 0)
         return null;
+    if (info.chunk !== CHUNK || !Number.isSafeInteger(info.size) || info.size <= 0 ||
+        !Number.isSafeInteger(info.chunks) || info.chunks !== Math.ceil(info.size / CHUNK))
+        throw new Error('HD source cache metadata is invalid');
+    // Terrain Guide uses the pruned pack directly, so it must enforce the same
+    // KEEP revision as loadPack(). Older cached pruned indexes can omit guide
+    // tiles even when the source pack SHA and timestamp still match.
+    if (meta.keep !== KEEP.join(' ')) {
+        const rebuilt = await prunePack((k) => store.hdGet(k), info.chunk);
+        await keepPruned(store, info, rebuilt);
+        meta = await store.hdGet('pruned');
+        if (!meta || meta.sha256 !== info.sha256 || meta.at !== info.at ||
+            meta.keep !== KEEP.join(' ') || !Number.isSafeInteger(meta.size) || meta.size <= 0)
+            throw new Error('HD pruned cache rebuild did not persist the current index');
+    }
+    if (!Number.isSafeInteger(meta.chunks) || meta.chunks !== Math.ceil(meta.size / CHUNK))
+        throw new Error('HD pruned cache chunk count is invalid');
     const cache = new Map();
     const chunk = async (k) => {
         if (!cache.has(k)) {
@@ -145,10 +172,13 @@ export async function cachedHdReader(store) {
     if (count > 100000) throw new Error('Unexpected HD pack index');
     const head = await read(0, 780 + count * 180);
     const entries = new Map(packIndex(head).map((e) => [e.key, e]));
-    return async (key) => {
+    const reader = async (key) => {
         const item = entries.get(key);
         return item ? read(item.off, item.len) : null;
     };
+    reader.has = (key) => entries.has(key);
+    reader.entryCount = entries.size;
+    return reader;
 }
 
 function classicCrop(sheet, sprite) {
@@ -180,6 +210,7 @@ async function paint(canvas, layers, mode, art, alive) {
     ctx.imageSmoothingEnabled = mode === 'hd';
     for (const sprite of layers) {
         if (!alive()) return;
+        let key = '';
         try {
             if (mode === 'classic') {
                 const source = art.classic[sprite.sheet];
@@ -188,7 +219,7 @@ async function paint(canvas, layers, mode, art, alive) {
                 ctx.imageSmoothingEnabled = false;
                 ctx.drawImage(c, 0, 0, 256, 128);
             } else if (art.hd) {
-                const key = hdKey(sprite);
+                key = hdKey(sprite);
                 let image = art.images.get(key);
                 if (image === undefined) {
                     const bytes = await art.hd(key);
@@ -202,6 +233,8 @@ async function paint(canvas, layers, mode, art, alive) {
         } catch (e) {
             // A missing art entry should never break the game or other cards.
             console.warn('Terrain guide image:', e.message);
+            if (mode === 'hd' && art.onHdError)
+                art.onHdError(key, e);
         }
     }
 }
@@ -292,15 +325,26 @@ export function installTerrainGuide(store, lang) {
         status.textContent = text.loading;
         const urls = [];
         try {
-            const [classic, hd] = await Promise.all([
+            const [classic, hdResult] = await Promise.all([
                 classicSheets(store, urls),
-                cachedHdReader(store).catch(() => null),
+                cachedHdReader(store).then((reader) => ({reader, error: null}),
+                    (error) => ({reader: null, error})),
             ]);
             if (!dialog.open || openTicket !== sequence) { for (const url of urls) URL.revokeObjectURL(url); return; }
-            art = {classic, hd, urls, images: new Map()};
+            const hd = hdResult.reader;
+            art = {classic, hd, urls, images: new Map(),
+                onHdError: (key, error) => {
+                    status.textContent = text.hdRenderError + key + ' (' + error.message + ')';
+                }};
             const missing = [];
             if (!classic.terrain1) missing.push(text.classicUnavailable);
-            if (!hd) missing.push(text.hdUnavailable);
+            if (!hd) missing.push(hdResult.error
+                ? text.hdCacheError + hdResult.error.message : text.hdUnavailable);
+            else {
+                const absent = guideHdKeys().filter((key) => !hd.has(key));
+                if (absent.length) missing.push(text.hdMissingKeys.replace('{count}', String(absent.length))
+                    .replace('{sample}', absent.slice(0, 2).join(', ')));
+            }
             status.textContent = missing.join(' ');
             await render('terrain');
         } catch (e) {

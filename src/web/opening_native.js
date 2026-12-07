@@ -134,7 +134,19 @@ export async function playNativeOpening({source,volume,lang,geometry,store,prepa
         legacy.onclick=abandon;
         dialog.addEventListener('cancel',e=>{e.preventDefault();if(started)trial?.skipFromUser();else abandon();});
         dialog.addEventListener('click',e=>{if(started&&(e.target===dialog||e.target===video))trial?.skipFromUser();});
-        video.addEventListener('playing',()=>{observed=video.duration;});
+        video.addEventListener('playing',()=>{
+            observed=video.duration;
+            const stats=globalThis.civ2TestStandaloneMedia===true?globalThis.civ2Stats?.t015IndependentMedia:null;
+            if(stats)stats.openingStarted++;
+            if(stats&&typeof video.requestVideoFrameCallback==='function'){
+                const countFrame=()=>{
+                    if(done||!started)return;
+                    stats.openingVideoFrames++;
+                    video.requestVideoFrameCallback(countFrame);
+                };
+                video.requestVideoFrameCallback(countFrame);
+            }
+        });
         play.onclick=()=>{
             if(done||started||busy||!pair)return;
             started=true;clearTimeout(timer);

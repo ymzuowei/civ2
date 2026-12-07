@@ -571,13 +571,20 @@ export async function runGame(opts) {
     // -- network play: through the relay (opts.relay: 'ws://host:port')
     const net = makeNet(opts.relay, globalThis.WebSocket, opts.onRelayUnreachable);
 
+    // Explicit loopback replay diagnostics only; never exposed in normal sessions.
+    const t015MediaStats = globalThis.window?.civ2TestStandaloneMedia === true && opts.stats ?
+        (opts.stats.t015IndependentMedia = {openingStarted:0,openingVideoFrames:0,openCalls:0,frameCalls:0,audioCalls:0,audioBytes:0}) : null;
     // -- the module's imports
     const host = {
         host_init: () => 1,
         host_quit: ()=>{closeCouncil();modern?.close();},
         host_modern_close: ()=>modern?.close(),
         host_modern_audio: (offset,ptr,len)=>{
-            try{return modern?.audio(offset>>>0,wasm32Bytes(memory,ptr,len))?1:0;}catch{return 0;}
+            try{
+                const ok=!!modern?.audio(offset>>>0,wasm32Bytes(memory,ptr,len));
+                if(ok&&t015MediaStats){t015MediaStats.audioCalls++;t015MediaStats.audioBytes+=(len>>>0);}
+                return ok?1:0;
+            }catch{return 0;}
         },
         host_council_close: closeCouncil,
         host_council_take: (frame,width,height,ptr,len) => {
@@ -867,7 +874,11 @@ export async function runGame(opts) {
                 return modern.open(name).then(info=>()=> {
                     if(info===null)return 2; /* exact allow-listed legacy fallback */
                     if(!info)return 0;
-                    try{wasm32Words(memory,ptr,info.length).set(info);return 1;}
+                    try{
+                        wasm32Words(memory,ptr,info.length).set(info);
+                        if(t015MediaStats)t015MediaStats.openCalls++;
+                        return 1;
+                    }
                     catch{modern.close();return 0;}
                 },()=>()=>0);
             }catch{return 0;}
@@ -877,7 +888,11 @@ export async function runGame(opts) {
             return modern.frame(frame>>>0).then(result=>()=> {
                 if(result?.empty)return 2;
                 if(!result?.rgba||result.rgba.byteLength!==(len>>>0))return 0;
-                try{wasm32Bytes(memory,ptr,len).set(result.rgba);return 1;}catch{return 0;}
+                try{
+                    wasm32Bytes(memory,ptr,len).set(result.rgba);
+                    if(t015MediaStats)t015MediaStats.frameCalls++;
+                    return 1;
+                }catch{return 0;}
             },()=>()=>0);
         },
         host_council_open: (ptr, len) => {

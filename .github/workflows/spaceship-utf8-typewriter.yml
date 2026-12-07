@@ -41,3 +41,22 @@ jobs:
         run: python3 tools/build_native.py --target linux32test
       - name: Run recorded Native unit regressions
         run: cd build && CIV2_DATA=../data/native ./civ2-unittest --mask ../tests/unit/textmask.tsv ../tests/unit/*.gz
+
+  native-windows-build:
+    runs-on: ubuntu-24.04
+    container: debian:12
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Native Windows cross-compiler
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends python3 mingw-w64
+      - name: Build the standalone Native Windows executable
+        run: python3 tools/build_native.py --target win64
+      - name: Publish the Native executable for local manual acceptance
+        uses: actions/upload-artifact@v7
+        with:
+          name: civ2-native-win64-utf8-pr44
+          path: build/civ2_win64.exe
+          if-no-files-found: error
+          retention-days: 3

@@ -629,15 +629,24 @@ uint SpaceshipWindow::type_char(int allow_skip)
   u32 timer;
   u8 *char_ptr;
   int yBottom;
-  u8 char_buf[4];
+  int char_len;
+  int char_byte;
+  u8 char_buf[6];
   tagRECT dirty_rect;
   
   if ((allow_skip == 0) || (metric = rand_range(0,1), metric == 0)) {
     font_handle = typing_font.get_handle();
     metric = font_measure_height(font_handle);
     win_flush_pending_msgs();
-    char_buf[0] = stats_text[type_index];
-    char_buf[1] = 0;
+    /* UTF-8 labels must be drawn as one complete character, not one byte.
+       u8_len_at keeps legacy single-byte text unchanged and also handles the
+       language-list escape form should it occur in a translated label. */
+    char_len = u8_len_at((const char *)stats_text,-1,type_index);
+    if (char_len < 1 || char_len >= (int)sizeof char_buf)
+      char_len = 1;
+    for (char_byte = 0; char_byte < char_len; char_byte++)
+      char_buf[char_byte] = stats_text[type_index + char_byte];
+    char_buf[char_len] = 0;
     gfx_set_text_color_index(0xf9);
     if (typing_label_part == 0) {
       gfx_set_text_color_index(0xfe);
@@ -659,7 +668,7 @@ uint SpaceshipWindow::type_char(int allow_skip)
     if (stats_text[type_index] == ':') {
       typing_label_part = 0;
     }
-    type_index++;
+    type_index += char_len;
     while (stats_text[type_index] == '\n') {
       typing_label_part = 1;
       type_x = 10;

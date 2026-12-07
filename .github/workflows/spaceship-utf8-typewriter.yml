@@ -26,3 +26,18 @@ jobs:
         run: python3 tests/source_probe.py tests/spaceship_typewriter_utf8_test.cpp
       - name: Check typewriter integration and shared decoder contract
         run: python3 tests/spaceship_utf8_typewriter_test.py
+
+  native-unit-tests:
+    runs-on: ubuntu-24.04
+    container: debian:12
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install 32-bit Native build dependencies
+        run: |
+          dpkg --add-architecture i386
+          apt-get update
+          apt-get install -y --no-install-recommends python3 gcc-multilib g++-multilib libsdl2-dev:i386 zlib1g-dev:i386
+      - name: Compile the complete 32-bit Native unit-test runner
+        run: python3 tools/build_native.py --target linux32test
+      - name: Run recorded Native unit regressions
+        run: cd build && CIV2_DATA=../data/native ./civ2-unittest --mask ../tests/unit/textmask.tsv ../tests/unit/*.gz

@@ -5,6 +5,7 @@ on:
     paths:
       - "src/auto/spaceship.cpp"
       - "src/include/utf8.h"
+      - "src/host/host_sdl.c"
       - "tests/spaceship_typewriter_utf8_test.cpp"
       - "tests/spaceship_utf8_typewriter_test.py"
       - "tests/source_probe.py"

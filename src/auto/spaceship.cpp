@@ -618,6 +618,27 @@ void SpaceshipWindow::build_stats_text()
   return;
 }
 
+/* Copy one complete typewriter character.  The shared decoder keeps
+   UTF-8 labels intact while preserving byte-at-a-time legacy code pages. */
+static int spaceship_typewriter_copy_char(const unsigned char *text, int index,
+                                          unsigned char *char_buf, int capacity)
+{
+  int char_len;
+  int char_byte;
+  if (char_buf == 0 || capacity < 1)
+    return 0;
+  char_buf[0] = 0;
+  if (text == 0 || index < 0 || text[index] == 0 || capacity < 2)
+    return 0;
+  char_len = u8_len_at((const char *)text,-1,index);
+  if (char_len < 1 || char_len >= capacity)
+    return 0;
+  for (char_byte = 0; char_byte < char_len; char_byte++)
+    char_buf[char_byte] = text[index + char_byte];
+  char_buf[char_len] = 0;
+  return char_len;
+}
+
 /* 004d4fd1 auto */
 uint SpaceshipWindow::type_char(int allow_skip)
 
@@ -630,7 +651,6 @@ uint SpaceshipWindow::type_char(int allow_skip)
   u8 *char_ptr;
   int yBottom;
   int char_len;
-  int char_byte;
   u8 char_buf[6];
   tagRECT dirty_rect;
   
@@ -638,15 +658,9 @@ uint SpaceshipWindow::type_char(int allow_skip)
     font_handle = typing_font.get_handle();
     metric = font_measure_height(font_handle);
     win_flush_pending_msgs();
-    /* UTF-8 labels must be drawn as one complete character, not one byte.
-       u8_len_at keeps legacy single-byte text unchanged and also handles the
-       language-list escape form should it occur in a translated label. */
-    char_len = u8_len_at((const char *)stats_text,-1,type_index);
-    if (char_len < 1 || char_len >= (int)sizeof char_buf)
-      char_len = 1;
-    for (char_byte = 0; char_byte < char_len; char_byte++)
-      char_buf[char_byte] = stats_text[type_index + char_byte];
-    char_buf[char_len] = 0;
+    /* Draw and advance by one complete UTF-8 character. */
+    char_len = spaceship_typewriter_copy_char(stats_text,type_index,char_buf,
+                                               (int)sizeof char_buf);
     gfx_set_text_color_index(0xf9);
     if (typing_label_part == 0) {
       gfx_set_text_color_index(0xfe);

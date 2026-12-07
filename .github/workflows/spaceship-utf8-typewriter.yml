@@ -10,6 +10,7 @@ on:
       - "data/native/lang/**"
       - "data/native/fonts/**"
       - "tools/lang_fonts.py"
+      - "tools/build_port.py"
       - "tests/lang_test.py"
       - "tests/spaceship_typewriter_utf8_test.cpp"
       - "tests/spaceship_utf8_typewriter_test.py"

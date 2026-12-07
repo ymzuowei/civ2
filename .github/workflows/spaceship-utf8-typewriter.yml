@@ -1,0 +1,28 @@
+name: Spaceships UTF-8 typewriter regression
+
+on:
+  pull_request:
+    paths:
+      - "src/auto/spaceship.cpp"
+      - "src/include/utf8.h"
+      - "tests/spaceship_typewriter_utf8_test.cpp"
+      - "tests/spaceship_utf8_typewriter_test.py"
+      - "tests/source_probe.py"
+      - ".github/workflows/spaceship-utf8-typewriter.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  source-probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install 32-bit C++ compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++-multilib
+      - name: Execute production UTF-8 character-copy helper (debug and optimized)
+        run: python3 tests/source_probe.py tests/spaceship_typewriter_utf8_test.cpp
+      - name: Check typewriter integration and shared decoder contract
+        run: python3 -m unittest tests/spaceship_utf8_typewriter_test.py

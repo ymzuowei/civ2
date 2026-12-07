@@ -41,3 +41,46 @@ jobs:
         run: python3 tools/build_native.py --target linux32test
       - name: Run recorded Native unit regressions
         run: cd build && CIV2_DATA=../data/native ./civ2-unittest --mask ../tests/unit/textmask.tsv ../tests/unit/*.gz
+
+  windows-portable-build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch pinned WASI SDK and WABT
+        run: sh tools/fetch-toolchain.sh
+      - name: Compile the game and platform layer to portable C
+        run: python3 tools/build_port.py module c
+      - name: Preserve generated game C for the Windows link job
+        uses: actions/upload-artifact@v7
+        with:
+          name: civ2-game-c-utf8-pr44
+          path: build/wasm/c/
+          if-no-files-found: error
+          retention-days: 1
+
+  windows-acceptance-build:
+    needs: windows-portable-build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Restore generated game C
+        uses: actions/download-artifact@v8
+        with:
+          name: civ2-game-c-utf8-pr44
+          path: build/wasm/c/
+      - name: Install MinGW and fetch pinned Windows link dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-x86-64-posix
+          sh tools/fetch-toolchain.sh windows sources
+      - name: Build the supported standalone Windows application
+        env:
+          CC: x86_64-w64-mingw32-gcc-posix
+        run: python3 tools/build_port.py exe-windows
+      - name: Publish the Windows application for manual acceptance
+        uses: actions/upload-artifact@v7
+        with:
+          name: OpenCiv2-Windows-UTF8-PR44
+          path: build/OpenCiv2.exe
+          if-no-files-found: error
+          retention-days: 3

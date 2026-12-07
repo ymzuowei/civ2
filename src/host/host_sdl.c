@@ -13,6 +13,38 @@
 #define STB_VORBIS_HEADER_ONLY
 #include "../third_party/stb_vorbis/stb_vorbis.c"
 
+/* The standalone-media imports belong to the browser host.  The SDL
+   desktop host has no manifest-backed media provider: return the explicit
+   "known non-converted clip; use the original AVI" status so video.c takes
+   its legacy file path.  Audio/frame reads are rejected because no modern
+   stream was opened; close owns no resources in this fallback. */
+int w2c_host_host_modern_open(const char *id, uint32_t *info)
+{
+    (void)id;
+    (void)info;
+    return 2;
+}
+
+void w2c_host_host_modern_close(void)
+{
+}
+
+int w2c_host_host_modern_audio(uint32_t offset, void *dst, uint32_t bytes)
+{
+    (void)offset;
+    (void)dst;
+    (void)bytes;
+    return 0;
+}
+
+int w2c_host_host_modern_frame(uint32_t frame, void *rgba, uint32_t bytes)
+{
+    (void)frame;
+    (void)rgba;
+    (void)bytes;
+    return 0;
+}
+
 static SDL_Window *window;
 static SDL_Renderer *renderer;
 static SDL_Texture *texture;

@@ -75,8 +75,18 @@ Therefore the integration must explicitly establish a minimal dependency closure
 
 ## ABI integration design gate
 
-Before editing Native playback code, preserve the distinction between opaque T015 AVC clips and the later HRLD keyed/transparency path. The historical T015 PR #25 declares a 3-argument `host_modern_frame(frame, rgba, bytes)` import and its `video.c` adapter calls a `draw_frame_rgb()` helper that exists only on the divergent T015/T025 feature base, not on Native `main`. Native `main` currently has the original Indeo/YUV `draw_frame()` path with mask-aware rendering. Therefore the historical `video.c` patch is not self-contained and must not be copied verbatim.
+Separate the two delivery layers deliberately:
 
-The next ABI change must be designed against the current Candidate mask contract before it is committed: T015 opaque frames must remain compatible, and HRLD must retain its explicit mask/transparency channel. Do not silently downgrade the frame ABI to the historical 3-argument form or conflate RGBA alpha with the separate mask until the Candidate contract has been inspected. The adapter should reuse the existing Native draw/HD path or add a narrowly tested RGBA+mask rendering helper, rather than importing the entire T025 Council bridge.
+- **T015 Native-main baseline:** the established Native T015 ABI is the 3-argument `host_modern_frame(frame, rgba, bytes)` import. It supplies decoded opaque RGBA frames for independent-media playback. This ABI is present in the published T015-era Native feature commit `93822d49369f7ec40e67d404b435a5fe89e62755` and in the later `feature/CIV2-T027-spaceship-utf8-typewriter` branch. It is the correct baseline to port into Native `main`; do not block the T015 mainline integration on the uncommitted local Candidate extension.
+- **T027/HRLD extension:** the Candidate worktree has a later, local mask-aware extension to this ABI. It is not part of the published 3-argument Native T015 contract and must remain a separate follow-up change. After T015 is integrated and tagged by SHA, rebase/reapply the HRLD mask extension and prove that transparent masks still preserve the destination pixels.
+
+The historical `video.c` patch is still not self-contained on Native `main`: it calls `draw_frame_rgb()`, which is absent from main, although its lower-level HD helpers (`frame_run`, `frame_plane_row`, `Smooth`) already exist there. Port the RGB drawing helper as an isolated Native renderer addition, then wire the 3-argument opaque T015 callback through the existing AVI/ICDecompress adapter. Keep the original Indeo/YUV `draw_frame()` path unchanged. Do not import T025 Council bridge calls or its `trial_extra_name` allow-list just to enable T015 modern clips; define a minimal T015 clip allow-list and tests independently.
 
 Verified missing T025-era files on this branch include `src/web/council_native_trial.js`, `src/web/council_host_bridge.js`, and their corresponding test modules. They are not currently referenced by the three focused T015 tests. Do not add them merely to satisfy the historical full `unit.mjs` from the feature branch; the general runner is now reset to Native `main` plus only the Opening, local-pair, and standalone-media tests.
+
+## Delivery layering decision (2026-12-11)
+
+- The canonical T015 baseline is the published 3-argument Native `host_modern_frame(frame, rgba, bytes)` ABI, confirmed in Native commit `93822d49369f7ec40e67d404b435a5fe89e62755` and `feature/CIV2-T027-spaceship-utf8-typewriter`.
+- The five-argument/mask-aware Candidate work is a later uncommitted T027/HRLD extension. It must not be folded into the T015-to-main PR; preserve it separately and reapply after the T015 mainline SHA is established.
+- Native `main` already contains the HD run/plane primitives used by the historical RGB renderer (`frame_run`, `frame_plane_row`); the missing piece is the `draw_frame_rgb` adapter itself, not the entire HD subsystem.
+- This split avoids turning the T015 foundational integration into an accidental HRLD ABI redesign while retaining an explicit compatibility gate for the follow-up.

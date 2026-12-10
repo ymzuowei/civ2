@@ -688,10 +688,10 @@ async function play(store) {
     let independentMedia = null, mediaVideo = null, mediaAudio = null;
     const remoteVideoPin = hostedMediaPin(document, location.origin);
     const remoteAudioPin = hostedAudioPin(document, location.origin);
-    const localMediaReplay = window.civ2TestStandaloneMedia === true &&
+    const localStandalone = window.civ2TestStandaloneMedia === true &&
         ['localhost', '127.0.0.1'].includes(location.hostname) &&
         query.get('mediaStandalone') === '1';
-    if (remoteVideoPin || localMediaReplay) {
+    if (remoteVideoPin || localStandalone) {
         try {
             let directory, audioPin;
             if (remoteVideoPin) {

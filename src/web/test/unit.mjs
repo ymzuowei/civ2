@@ -72,6 +72,10 @@ for (const name of ['host_modern_open', 'host_modern_close', 'host_modern_audio'
 assert.match(nativeVideo, /MODERN_FCC/);
 assert.match(nativeVideo, /host_modern_frame/);
 assert.match(nativeVideo, /draw_frame\(c, &fr, d, c->render_pixels\)/);
+assert.match(nativeVideo, /draw_frame\(c, &fr, d, NULL\)/);
+assert.doesNotMatch(nativeVideo, /council|media_trial|trial_extra/i);
+assert.doesNotMatch(hostBridgeSource, /host_council_|councilTrial/);
+assert.match(startupSource, /independentMedia\?\.dispose\(\)/);
 
 // // the desktop's scale (host.h's examples)
 assert.equal(desktopScale(1920, 1080, 0), 1);

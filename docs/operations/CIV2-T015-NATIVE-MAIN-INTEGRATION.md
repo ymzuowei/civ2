@@ -117,3 +117,12 @@ The following was checked directly against Native main and the published T015 so
 - Keep the later Candidate mask-aware frame extension out of this port. T015 modern frames are opaque RGBA; HRLD mask/transparency behavior remains in the separate T027 follow-up.
 - Before accepting the port, tests must cover malformed metadata rejection, allow-list rejection, exact byte-length checks, empty sparse slots, audio reads, owner cleanup, and unchanged Indeo/HRLD behavior.
 - Current branch comparison remains 9 commits ahead / 0 behind Native main, with 11 changed paths. No ABI code or browser wiring has been committed; no build or test pass is claimed.
+
+
+## CI reuse assessment (2026-12-11)
+
+- Native main currently has one Actions workflow, .github/workflows/release.yml. It runs on pushes to main or manual dispatch; it does not run on pull_request or pushes to feature branches. Opening a PR alone will therefore not execute its build or unit-test jobs.
+- The existing workflow already provides the useful build steps: tools/fetch-toolchain.sh, python3 tools/build_port.py module c, and the Linux 32-bit unit-test runner. It also uploads the intermediate game-c artifact with one-day retention and reuses it for Windows/Linux/macOS packaging within that workflow.
+- Do not trigger the full release workflow on Native main merely to validate this feature: it publishes the latest release and is not a safe PR validation target. Before the first code PR, add a narrowly scoped non-publishing validation workflow that reuses the existing build/test commands and avoids rebuilding the shared WASM C artifact more than once. Keep the normal release workflow unchanged.
+- JavaScript module tests also need an explicit invocation in that validation workflow. First inspect the repository's existing test/runtime conventions and available browser tooling; do not introduce a Node server dependency just to run browser-independent fixtures.
+- Latest canonical branch comparison after this documentation commit: 10 commits ahead, 0 behind Native main; 11 changed paths. No source ABI port has been committed.

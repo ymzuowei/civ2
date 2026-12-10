@@ -62,6 +62,7 @@ assert.match(startupSource, /env\.CIV2_SKIP_OPENING = '1'/);
 assert.match(startupSource, /readIndependentDirectory/);
 assert.match(startupSource, /createIndependentPlayer/);
 assert.match(startupSource, /CIV2_T015_INDEPENDENT_MEDIA/);
+assert.match(startupSource, /const localStandalone =/);
 const hostBridgeSource = readFileSync(new URL('../host.js', import.meta.url), 'utf8');
 for (const name of ['host_modern_open', 'host_modern_close', 'host_modern_audio', 'host_modern_frame'])
     assert.match(hostBridgeSource, new RegExp(name));

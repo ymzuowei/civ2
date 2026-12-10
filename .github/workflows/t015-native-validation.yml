@@ -39,17 +39,11 @@ jobs:
         run: python3 tools/build_port.py module c
       - name: Assemble the Web site from the already-built module
         run: python3 tools/build_web.py --no-module
-      # Pin the exact Draft civ2-web overlay commit under qualification.
-      # Requires a fine-grained, read-only token scoped only to ymzuowei/civ2-web.
-      - name: Require the read-only civ2-web checkout credential
-        env:
-          CIV2_WEB_READ_TOKEN: ${{ secrets.CIV2_WEB_READ_TOKEN }}
-        run: |
-          if [ -z "$CIV2_WEB_READ_TOKEN" ]; then
-            echo "::error::Configure the CIV2_WEB_READ_TOKEN Actions secret (fine-grained read-only access to ymzuowei/civ2-web)."
-            exit 1
-          fi
+      # Private civ2-web access is deliberately restricted to a manually
+      # dispatched run on this trusted integration branch. PR and push runs
+      # never receive or evaluate the private-repository credential.
       - name: Checkout the branch-scoped civ2-web T015 overlays
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration/CIV2-T015-T025-native-ready'
         uses: actions/checkout@v7
         with:
           repository: ymzuowei/civ2-web
@@ -58,6 +52,7 @@ jobs:
           path: civ2-web-overlay
           persist-credentials: false
       - name: Apply T015 overlays to the assembled Native site
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration/CIV2-T015-T025-native-ready'
         run: |
           set -euo pipefail
           for script in \
@@ -68,6 +63,7 @@ jobs:
             python3 -B "civ2-web-overlay/scripts/$script" build/web
           done
       - name: Verify T015 overlay idempotency on the assembled site
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration/CIV2-T015-T025-native-ready'
         run: |
           set -euo pipefail
           for script in \

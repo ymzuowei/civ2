@@ -90,3 +90,30 @@ Verified missing T025-era files on this branch include `src/web/council_native_t
 - The five-argument/mask-aware Candidate work is a later uncommitted T027/HRLD extension. It must not be folded into the T015-to-main PR; preserve it separately and reapply after the T015 mainline SHA is established.
 - Native `main` already contains the HD run/plane primitives used by the historical RGB renderer (`frame_run`, `frame_plane_row`); the missing piece is the `draw_frame_rgb` adapter itself, not the entire HD subsystem.
 - This split avoids turning the T015 foundational integration into an accidental HRLD ABI redesign while retaining an explicit compatibility gate for the follow-up.
+
+
+## Source-level port findings (2026-12-11)
+
+The following was checked directly against Native main and the published T015 source at 93822d49369f7ec40e67d404b435a5fe89e62755:
+
+### Native video adapter
+
+- Native main's src/platform/video.c is 867 lines and has the existing Indeo/YUV draw_frame() implementation. It does not contain modern_name, modern_open, MODERN_FCC, draw_frame_rgb, or any host_modern_* call.
+- The published T015 video.c adds a modern logical AVI adapter guarded by __wasm__: a bounded AVI basename gate, metadata validation, synthetic video/audio stream metadata, and a C2M4 decompressor path. The game continues to use its existing AVI stream/decompressor lifecycle.
+- Its modern frame path calls the established three-argument host_modern_frame(frame, rgba, bytes), checks status 1/2, then draws the opaque RGBA through draw_frame_rgb().
+- The historical draw_frame_rgb() is a refactor of the current main renderer, not a replacement for HD primitives. It accepts optional RGBA: modern frames read RGB bytes, while original Indeo frames keep the existing YUV/mask/key conversion. The safe port is to add the RGBA input branch while preserving the existing legacy branch byte-for-byte where practical.
+- The T015 historical file also contains T025-only Council trial state, host_council_* calls, and trial_extra_name(). Those are not required for independent modern playback and must be excluded. The T015 allow-list should be explicit and limited to required Opening/Council/Wonder/Anarchy/Launch/WINWIN IDs; verify exact IDs against the media manifest and tests before committing.
+- The T015 codec adapter also owns a frame buffer and modern-codec flag in Codec; those resources must be freed on ICClose, and the modern owner must be released exactly once by AVIFileRelease.
+
+### Web host and page wiring
+
+- Native main's src/web/host.js has no modern-media import handlers. The published T015 host receives opts.independentMedia, exposes synchronous close/audio callbacks, and uses async blocking imports for open/frame. The frame handler copies exact RGBA bytes into WASM memory and distinguishes an empty sparse slot from an error.
+- Published T015 src/web/main.js opens the pinned video/audio range packs, calls readIndependentDirectory(), creates the player with createIndependentPlayer(), and passes independentMedia into runGame(). The T015 code also has separate opening-only setup and media-mode diagnostics; avoid copying unrelated T025 Council experiment branches.
+- The canonical integration branch currently contains the reader/provider modules and focused tests, but its main.js and host.js remain Native-main versions; the browser player is not yet instantiated or passed through. This confirms that the Web runtime files are currently staged prerequisites only.
+
+### ABI and regression boundaries
+
+- Add only the four established imports: host_modern_open, host_modern_close, host_modern_audio, and the 3-argument host_modern_frame. Do not add Council ABI declarations to the T015 PR.
+- Keep the later Candidate mask-aware frame extension out of this port. T015 modern frames are opaque RGBA; HRLD mask/transparency behavior remains in the separate T027 follow-up.
+- Before accepting the port, tests must cover malformed metadata rejection, allow-list rejection, exact byte-length checks, empty sparse slots, audio reads, owner cleanup, and unchanged Indeo/HRLD behavior.
+- Current branch comparison remains 9 commits ahead / 0 behind Native main, with 11 changed paths. No ABI code or browser wiring has been committed; no build or test pass is claimed.

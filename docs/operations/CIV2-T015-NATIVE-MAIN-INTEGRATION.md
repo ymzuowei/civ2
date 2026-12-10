@@ -43,16 +43,20 @@ Therefore the integration must explicitly establish a minimal dependency closure
 7. Record exact source SHA, integration SHA, CI run IDs, artifact hashes and manual acceptance separately.
 8. Do not merge to `main` until the PR is reviewed and all required checks pass.
 
-## Current state
+## Current state (2026-12-11)
 
-- Integration branch created from the exact Native main SHA above.
-- No source code changes have been committed at this point.
-- No PR has been opened and Native main has not been modified.
-- Patch-application reconnaissance showed significant context conflicts in core ABI/runtime files; a direct patch replay is unsafe.
+- Audit record committed at `3c5d7d6`.
+- Runtime slice committed at `1afb41d` on `integration/CIV2-T015-native-runtime`.
+- The runtime slice adds the sparse frame provider, range provider, opening verifier/lifecycle, local/hosted pack range provider, standalone media reader, and focused unit fixtures.
+- These modules are not yet wired into the Native game event path. This is a staged prerequisite commit, not a completed T015 integration.
+- Push-triggered workflow lookup returned no runs for the runtime commit. CI validation is therefore still outstanding.
+- Native `host.h` and `video.c` remain unintegrated. Their historical T015 patches depend on the earlier T025 Native Council bridge, which is absent from `main`; direct patch replay fails at those contexts.
+- Safe T015 hunks for `city_view.cpp`, `game.cpp`, and `spaceship.cpp` were tested in memory against main and match, but were not committed because the media ABI is not yet present.
+- Native `main` remains unchanged. No PR has been opened or merged.
 
 ## Acceptance checklist
 
-- [ ] Dependency closure reviewed and scoped.
+- [x] Dependency closure reviewed; missing T025 Council bridge prerequisite identified.
 - [ ] Native host/media ABI integrated.
 - [ ] Independent playback runtime integrated.
 - [ ] Sparse Native frame clock preserved and tested.

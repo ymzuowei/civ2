@@ -168,3 +168,33 @@ The historical modern AVI adapter also relies on a single active modern owner. I
 - Canonical integration branch comparison: 13 commits ahead / 0 behind Native main; 12 changed paths before the fixture correction.
 - The branch still contains staged Web modules and the validation workflow only. Native ABI, `video.c` renderer/codec changes, and `host.js`/`main.js` runtime wiring are not implemented.
 - No PR has been opened; Native main remains unchanged. The HRLD mask-aware Candidate ABI remains a separate T027 follow-up.
+
+
+## Native-main scoped implementation update (2026-12-11)
+
+The first end-to-end T015 media path is now ported on the integration branch, without importing the historical T025 Council implementation.
+
+### Native C/ABI
+
+- Added the four published T015 imports under `__wasm__` in `src/host/host.h`: `host_modern_open`, `host_modern_close`, `host_modern_audio`, and the opaque three-argument `host_modern_frame(frame, rgba, bytes)`.
+- `src/platform/video.c` now includes the host declarations only for WASM and carries a single modern AVI owner.
+- The allow-list is explicit: Council0–2, Anarchy0–2, Wonder00–27, Launch, and WINWIN. It is not delegated to the historical `trial_extra_name` helper and has no T025 Council trial coupling.
+- Modern metadata is range-checked before synthetic video/audio streams are exposed. A known, explicitly classified non-converted clip may fall back to the original AVI parser; an invalid/missing converted clip fails closed.
+- Modern video sample reads return the native frame index; audio sample reads request exact bounded PCM ranges. `AVIStreamFindSample` clamps against the modern stream length without dereferencing legacy AVI sample arrays.
+- The codec allocates a bounded RGBA scratch buffer and requests frames through the three-argument ABI. Empty sparse native slots return without touching the destination.
+- The existing renderer now accepts an optional opaque RGBA source. The original Indeo/YUV and transparency-mask path remains the null-RGBA branch; no HRLD mask-aware ABI or alpha interpretation was introduced.
+- `AVIFileRelease` closes the browser owner once; `ICClose` frees the codec scratch allocation. The browser host's quit/close calls are idempotent.
+
+### Browser runtime
+
+- `src/web/host.js` now implements the four modern imports. Frame/open callbacks use Asyncify's promise-return convention; audio is synchronous. Metadata and byte spans are checked against the current WASM memory before copying.
+- `src/web/main.js` creates the player only when both immutable hosted media/audio pins exist, or on the explicit owner-only localhost replay path (`civ2TestStandaloneMedia`, `mediaStandalone=1`, and a pinned audio-pack query value). The default game session does not fetch or open media packs.
+- The WASI environment flag `CIV2_T015_INDEPENDENT_MEDIA=1` is set only when the verified player exists. The player is passed to `runGame` and disposed after the game exits.
+- T025 optional opening-video/trial behavior, Council shadow/trial imports, diagnostics, and HRLD mask support remain excluded from this port.
+
+### Validation
+
+- Workflow run `48622512579` (run #13) passed both jobs after the initial Native codec bridge: Web unit tests and the WASM C module build/artifact upload.
+- Workflow run `48622792587` (run #14) passed both jobs after adding source-contract assertions for all four imports and the page-to-host-to-Native bridge.
+- The tests establish source wiring and successful WASM compilation. They do **not** establish browser playback, original game AVI call-order compatibility, audio synchronization, or user manual acceptance. Those remain explicit next validation gates.
+- Latest branch comparison: 25 commits ahead / 0 behind Native main, 16 changed paths. Native main remains unchanged; no PR has been opened and no merge has occurred.

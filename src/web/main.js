@@ -3,7 +3,7 @@
 
 import {MemFS} from './wasi.js';
 import {runGame} from './host.js';
-import {hostedMediaPin,hostedAudioPin,openLocalRangePack} from './council_local_pair.js';
+import {hostedMediaPin,hostedAudioPin,openLocalRangePack,chooseCouncilSource,chooseLocalCouncilShadow} from './council_local_pair.js';
 import {readIndependentDirectory,createIndependentPlayer} from './standalone_media.js';
 import {openStore} from './store.js';
 import {unzip} from './zip.js';
@@ -717,9 +717,28 @@ async function play(store) {
             console.warn('Standalone media:', error?.message || error);
         }
     }
+    let councilClip = null;
+    const councilRender = query.get('councilRender') === '1';
+    const councilEra = query.get('councilEra') ?? '0';
     const env = {CIV2_DATA: DATA, CIV2_SYSTEM_LANG: 'en'};
     if (independentMedia)
         env.CIV2_T015_INDEPENDENT_MEDIA = '1';
+    // T025 Council Shadow is an explicit, owner-local trial; legacy DIB remains authoritative.
+    if (query.get('councilShadow') === '1' && /^[012]$/.test(councilEra) &&
+        !window.civ2Test && ['localhost', '127.0.0.1'].includes(location.hostname)) {
+        try {
+            const councilSource = chooseCouncilSource(entries, Number(councilEra));
+            councilClip = await chooseLocalCouncilShadow(councilSource, pageLang, Number(councilEra), councilRender);
+            if (councilClip) {
+                env.CIV2_T025_COUNCIL_SHADOW = '1';
+                env.CIV2_T025_COUNCIL_ERA = councilEra;
+                if (councilRender) env.CIV2_T025_COUNCIL_RENDER = '1';
+            }
+        } catch (error) {
+            councilClip = null;
+            console.warn('Council Shadow:', error?.message || error);
+        }
+    }
     // Browser-only startup policy; do not send a fake mouse click to the
     // game or alter its modal input. This env is runtime-only: no CIV.INI,
     // imported E: media or IndexedDB save changes.
@@ -740,7 +759,8 @@ async function play(store) {
     let code;
     try {
         window.civ2Stats = {};
-        code = await runGame({wasm: site.wasm, fs, independentMedia,
+        code = await runGame({wasm: site.wasm, fs, independentMedia, councilClip,
+                              councilRender: !!councilClip && councilRender,
                               onFrame: () => {
                                   timing.frame = Math.round(performance.now());
                                   $('loading').hidden = true;
@@ -761,11 +781,14 @@ async function play(store) {
                                       withLanguage(u, now);
                                   location.replace(u.href);
                               }});
+        councilClip = null;
         status(code ? t('web.ended_code', code) : t('web.ended'));
     } catch (e) {
+        councilClip = null;
         console.error(e);
         status(t('web.stopped', e.message));
     }
+    councilClip = null;
     independentMedia?.dispose();
     independentMedia = null;
     await window.civ2Flush();

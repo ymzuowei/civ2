@@ -324,3 +324,21 @@ The T025 Native feature branch is not merged wholesale. Its 325-commit divergenc
 No changes to `src/platform/video.c`, `src/auto/sound.cpp`, Native headers/ABI, `council_native_trial.js`, `council_host_bridge.js`, `council_range_provider.js`, `council_local_pair.js`, `council_frame_provider.js`, `standalone_media.js`, `main.js`, build workflows, release pins, or protected local runner. No changes to T015/T025 media behavior or HRLD/ZMSK integration.
 
 Validation status: the teardown source-contract assertions passed in CI run #35 (`48644101237`), together with Web unit tests, focused T025 contracts, WASM build, site assembly and shipped-module checks. This is source/compile/build evidence only; it does not constitute browser UAT, dynamic exceptional-cleanup proof, or HRLD manual acceptance.
+
+## Latest integration evidence (2026-12-11)
+
+- Native validation run `48655183417` (run 52), at head `53a911f2c259d670b58e9d9d5c5b9f8b3e63ffe8`, completed successfully:
+  - browser-independent Web unit tests;
+  - focused T025 Native integration contracts;
+  - shared WASM C module build;
+  - full Web site assembly from the already-built module;
+  - shipped T015/T025 runtime-module presence gate;
+  - compiled module artifact retention.
+- The retained `t015-game-c` artifact is artifact `16460065774`, SHA-256 `ac9522aabf98c91ef2484fdd00871bd64f544bed27082534498f5fe8d5a7c6a7`. It is the compiled module, not a retained assembled-site bundle.
+- The separate civ2-web overlay compatibility PR #275 is still Draft and unmerged. Its latest head `c7d209c0950fc262a6fa8a18f213f5f6d4187a4d` passed pinned-source tests (run `48656402848`), public scaffold/static-safety checks (run `48656402680`), and PR issue traceability (run `48656402678`).
+- A branch-scoped source simulation applied all four overlay patchers to the exact Native PR source and passed their postconditions. This remains source-level simulation only.
+- The official civ2-web local runner continues to require the Native SHA recorded in its source lock. Therefore the unmerged Native PR cannot be substituted into that protected runner by environment override. No runner, source lock, or release pin was changed to bypass this guard.
+
+### Remaining validation boundary
+
+The successful Native CI site assembly does not itself run the civ2-web private overlay pipeline, and run 52 retained only the compiled WASM module. The combined overlay-applied candidate site has not yet been built and browser-tested under the protected runner. Browser UAT with the full local media source remains required; no HRLD/ZMSK manual acceptance is claimed.

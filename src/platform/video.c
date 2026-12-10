@@ -80,6 +80,7 @@ typedef struct {
  * time. Its lifetime ends at AVIFileRelease, including partial failures. */
 static AviFile *modern_owner;
 static int selected_council_name(const char *base);
+static int trial_extra_name(const char *base);
 #define MODERN_FCC FCC('C','2','M','4')
 
 static void modern_put32(unsigned char *p, DWORD n)
@@ -95,6 +96,7 @@ static int modern_name(const char *name, char id[16])
     for (p = name; *p; ++p) if (*p == '/' || *p == '\\') base = p + 1;
     n = strlen(base);
     if (getenv("CIV2_T025_COUNCIL_SHADOW") && selected_council_name(base)) return 0;
+    if (getenv("CIV2_T025_EXTENDED_MEDIA") && trial_extra_name(base)) return 0;
     if (n < 5 || n - 4 >= 16 || strcasecmp(base + n - 4, ".AVI")) return 0;
     /* Explicit T015 media allow-list. Keep this independent of T025 Council
        trial selection and never accept arbitrary filenames from the game. */

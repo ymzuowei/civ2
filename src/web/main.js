@@ -3,7 +3,8 @@
 
 import {MemFS} from './wasi.js';
 import {runGame} from './host.js';
-import {hostedMediaPin,hostedAudioPin,openLocalRangePack,chooseCouncilSource,chooseLocalCouncilShadow} from './council_local_pair.js';
+import {hostedMediaPin,hostedAudioPin,openLocalRangePack,chooseCouncilSource,chooseLocalCouncilShadow,chooseLocalMediaPack} from './council_local_pair.js';
+import {chooseOpeningSource} from './opening_native.js';
 import {readIndependentDirectory,createIndependentPlayer} from './standalone_media.js';
 import {openStore} from './store.js';
 import {unzip} from './zip.js';
@@ -719,19 +720,30 @@ async function play(store) {
     }
     let councilClip = null;
     const councilRender = query.get('councilRender') === '1';
-    const councilEra = query.get('councilEra') ?? '0';
+    const mediaPack = query.get('mediaPack');
+    const councilEra = query.get('councilEra') ?? (['2', '3'].includes(mediaPack) ? 'auto' : '0');
     const env = {CIV2_DATA: DATA, CIV2_SYSTEM_LANG: 'en'};
     if (independentMedia)
         env.CIV2_T015_INDEPENDENT_MEDIA = '1';
     // T025 Council Shadow is an explicit, owner-local trial; legacy DIB remains authoritative.
-    if (query.get('councilShadow') === '1' && /^[012]$/.test(councilEra) &&
+    if (query.get('councilShadow') === '1' &&
+        (/^[012]$/.test(councilEra) || (councilEra === 'auto' && ['2', '3'].includes(mediaPack))) &&
         !window.civ2Test && ['localhost', '127.0.0.1'].includes(location.hostname)) {
         try {
             const councilSource = chooseCouncilSource(entries, Number(councilEra));
-            councilClip = await chooseLocalCouncilShadow(councilSource, pageLang, Number(councilEra), councilRender);
+            const openingSource = chooseOpeningSource(entries);
+            if (openingSource && ['1', '2', '3'].includes(mediaPack)) {
+                const pack = await chooseLocalMediaPack(openingSource, councilSource, pageLang,
+                    Number(councilEra), councilEra === 'auto', mediaPack === '3');
+                councilClip = pack?.council ?? null;
+                if (pack) pack.opening = null; // T015 retains its own independent opening path.
+            } else {
+                councilClip = await chooseLocalCouncilShadow(councilSource, pageLang, Number(councilEra), councilRender);
+            }
             if (councilClip) {
                 env.CIV2_T025_COUNCIL_SHADOW = '1';
                 env.CIV2_T025_COUNCIL_ERA = councilEra;
+                if (mediaPack === '3') env.CIV2_T025_EXTENDED_MEDIA = '1';
                 if (councilRender) {
                     env.CIV2_T025_COUNCIL_RENDER = '1';
                     if (query.get('councilStateOnly') === '1') env.CIV2_T025_COUNCIL_STATE_ONLY = '1';

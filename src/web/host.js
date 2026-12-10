@@ -753,7 +753,8 @@ export async function runGame(opts) {
 
     const wasi = makeWasi(fs, opts.args, opts.env, () => memory);
     const imports = {host, wasi_snapshot_preview1: wasi};
-    const wasm = await opts.wasm;
+    try {
+        const wasm = await opts.wasm;
     const {instance} = wasm instanceof WebAssembly.Module ? {instance: await WebAssembly.instantiate(wasm, imports)}
         : wasm instanceof Response
         ? await WebAssembly.instantiateStreaming(wasm.clone(), imports).catch(
@@ -791,7 +792,12 @@ export async function runGame(opts) {
         lastYield = performance.now();
         exports.asyncify_start_rewind(asyncData);
     }
-    host.host_music_stop();
-    councilTrial.dispose();councilStats();
     return code;
+    } finally {
+        // Release the lazy T025 provider on normal exit and every failed startup/run path.
+        // closeCouncil() remains clip-scoped so subsequent clips can reuse the provider.
+        host.host_music_stop();
+        councilTrial.dispose();
+        councilStats();
+    }
 }

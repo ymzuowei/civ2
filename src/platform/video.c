@@ -509,6 +509,11 @@ LONG WINAPI AVIStreamFindSample(PAVISTREAM ps, LONG pos, LONG flags)
 typedef struct {
     Iv41 *dec;
     int width, height;
+#ifdef __wasm__
+    int modern;
+    unsigned char *render_pixels;
+    size_t render_capacity;
+#endif
     RGBQUAD pal[256];
     unsigned char lut[32768];   /* RGB 5:5:5 -> palette index */
     int lut_ok;
@@ -747,7 +752,8 @@ static int clamp8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
 /* Draw the decoded frame into the destination DIB (8, 16, 24 or 32 bits;
  * bottom-up unless the height is negative), scaling the source rectangle. */
-static void draw_frame(Codec *c, const Iv41Frame *fr, const ICDECOMPRESSEX *d)
+static void draw_frame(Codec *c, const Iv41Frame *fr, const ICDECOMPRESSEX *d,
+                       const unsigned char *rgba)
 {
     static const int bayer[4][4] = {{-24, 8, -16, 16}, {20, -8, 28, 0}, {-12, 20, -20, 12}, {24, 0, 16, -4}};
     BITMAPINFOHEADER *bi = d->lpbiDst;
@@ -792,15 +798,21 @@ static void draw_frame(Codec *c, const Iv41Frame *fr, const ICDECOMPRESSEX *d)
         if (sm.x0 <= sm.x1 && sm.y0 <= sm.y1 && (sm.rgb = malloc((size_t)fr->width * fr->height * 4)))
             for (y = sm.y0; y <= sm.y1; y++)
                 for (x = sm.x0; x <= sm.x1; x++) {
-                    int Y = fr->y[y * fr->y_stride + x], U = fr->u[(y >> 2) * fr->uv_stride + (x >> 2)] - 128,
-                        V = fr->v[(y >> 2) * fr->uv_stride + (x >> 2)] - 128;
                     uint32_t px = 0;
-                    if (!(fr->mask ? fr->mask[y * fr->width + x] :
-                          (fr->has_transparency || test_key) && Y <= 16 && U >= -2 && U <= 2 && V >= -2 && V <= 2)) {
-                        Y = 298 * (Y - 16);
-                        px = 0xff000000u | (uint32_t)clamp8((Y + 409 * V + 128) >> 8) << 16 |
-                             (uint32_t)clamp8((Y - 100 * U - 208 * V + 128) >> 8) << 8 |
-                             (uint32_t)clamp8((Y + 516 * U + 128) >> 8);
+                    if (rgba) {
+                        const unsigned char *p = rgba + ((size_t)y * fr->width + x) * 4;
+                        px = 0xff000000u | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+                    } else {
+                        int Y = fr->y[y * fr->y_stride + x],
+                            U = fr->u[(y >> 2) * fr->uv_stride + (x >> 2)] - 128,
+                            V = fr->v[(y >> 2) * fr->uv_stride + (x >> 2)] - 128;
+                        if (!(fr->mask ? fr->mask[y * fr->width + x] :
+                              (fr->has_transparency || test_key) && Y <= 16 && U >= -2 && U <= 2 && V >= -2 && V <= 2)) {
+                            Y = 298 * (Y - 16);
+                            px = 0xff000000u | (uint32_t)clamp8((Y + 409 * V + 128) >> 8) << 16 |
+                                 (uint32_t)clamp8((Y - 100 * U - 208 * V + 128) >> 8) << 8 |
+                                 (uint32_t)clamp8((Y + 516 * U + 128) >> 8);
+                        }
                     }
                     sm.rgb[(size_t)y * fr->width + x] = px;
                 }
@@ -851,26 +863,29 @@ static void draw_frame(Codec *c, const Iv41Frame *fr, const ICDECOMPRESSEX *d)
             }
             if (tx < 0 || tx >= w || sx < 0 || sx >= fr->width)
                 continue;
-            Y = fr->y[sy * fr->y_stride + sx];
-            U = fr->u[(sy >> 2) * fr->uv_stride + (sx >> 2)] - 128;
-            V = fr->v[(sy >> 2) * fr->uv_stride + (sx >> 2)] - 128;
-            /* Transparent areas (the heralds: a figure over the throne room)
-               leave the background the game put there; they are encoded
-               black, which stands for them should a frame's mask be missing. */
-            if (fr->mask ? fr->mask[sy * fr->width + sx] :
-                (fr->has_transparency || test_key) && Y <= 16 && U >= -2 && U <= 2 && V >= -2 && V <= 2) {
-                if (run >= 0 && bm && !smooth)
-                    frame_run(bm, &sm, plane, run, run_end, ty);
-                run = -1;
-                continue;
+            if (rgba) {
+                const unsigned char *p = rgba + ((size_t)sy * fr->width + sx) * 4;
+                r = p[0]; g = p[1]; b = p[2];
+            } else {
+                Y = fr->y[sy * fr->y_stride + sx];
+                U = fr->u[(sy >> 2) * fr->uv_stride + (sx >> 2)] - 128;
+                V = fr->v[(sy >> 2) * fr->uv_stride + (sx >> 2)] - 128;
+                /* Legacy Indeo transparency is unchanged; modern RGBA is opaque. */
+                if (fr->mask ? fr->mask[sy * fr->width + sx] :
+                    (fr->has_transparency || test_key) && Y <= 16 && U >= -2 && U <= 2 && V >= -2 && V <= 2) {
+                    if (run >= 0 && bm && !smooth)
+                        frame_run(bm, &sm, plane, run, run_end, ty);
+                    run = -1;
+                    continue;
+                }
+                Y = 298 * (Y - 16);
+                r = clamp8((Y + 409 * V + 128) >> 8);
+                g = clamp8((Y - 100 * U - 208 * V + 128) >> 8);
+                b = clamp8((Y + 516 * U + 128) >> 8);
             }
             if (run < 0)
                 run = run_end = tx;
             run_end = tx + 1;
-            Y = 298 * (Y - 16);
-            r = clamp8((Y + 409 * V + 128) >> 8);
-            g = clamp8((Y - 100 * U - 208 * V + 128) >> 8);
-            b = clamp8((Y + 516 * U + 128) >> 8);
             switch (bpp) {
             case 8: {
                 int e = bayer[ty & 3][tx & 3];
@@ -984,7 +999,7 @@ LRESULT WINAPI ICSendMessage(HIC h, UINT msg, DWORD_PTR a, DWORD_PTR b)
                      (long)d->lpbiDst->biWidth, (long)d->lpbiDst->biHeight, d->lpbiDst->biBitCount, d->lpDst, d->xDst,
                      d->yDst, d->dxDst, d->dyDst, (unsigned long)d->dwFlags);
         if (!(d->dwFlags & ICDECOMPRESS_PREROLL) && d->lpDst && d->lpbiDst) {
-            draw_frame(c, &fr, d);
+            draw_frame(c, &fr, d, NULL);
             if (c->view) {              /* the game copies this area to the screen */
                 c->view[0] = d->xDst;
                 c->view[1] = d->yDst;

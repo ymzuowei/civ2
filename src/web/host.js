@@ -119,8 +119,16 @@ export function argbToRgba(src, dst, n) {
 // relay: the network relay's address, or a function giving it (net.js; none: no network play),
 // onRelayUnreachable(relay): a network game's connection could not reach it}
 // -> the game's exit code
+import {createCouncilNativeTrial} from './council_native_trial.js';
+
 export async function runGame(opts) {
     const {canvas, fs} = opts;
+    let councilTrial;
+    const councilStats=()=>{if(opts.stats&&councilTrial)opts.stats.councilShadow=councilTrial.stats();};
+    councilTrial=createCouncilNativeTrial(opts.councilClip||null,{onChange:councilStats,render:opts.councilRender===true});
+    opts.councilClip=null;
+    const closeCouncil=()=>{councilTrial.close();councilStats();};
+    councilStats();
     const ctx = canvas.getContext('2d', {alpha: false});
     // (the game's text: Windows-1252, or its translation's code page)
     let latin = new TextDecoder('windows-1252');
@@ -372,8 +380,13 @@ export async function runGame(opts) {
     const independentMedia = opts.independentMedia || null;
     const host = {
         host_init: () => 1,
-        host_quit: () => { independentMedia?.close(); },
+        host_quit: () => { independentMedia?.close(); closeCouncil(); },
         host_modern_close: () => independentMedia?.close(),
+        host_council_close: closeCouncil,
+        host_council_take: (frame,width,height,ptr,len) => {
+            try{return councilTrial.take(frame>>>0,width>>>0,height>>>0,mediaBytes(ptr,len>>>0))?1:0;}
+            catch(_){return 0;}
+        },
         host_modern_audio: (offset, ptr, len) => {
             try {
                 return independentMedia?.audio(offset >>> 0, mediaBytes(ptr, len >>> 0)) ? 1 : 0;
@@ -638,6 +651,17 @@ export async function runGame(opts) {
         while (performance.now() < end);
     };
     const blocking = {
+        host_council_open: (ptr,len) => {
+            if (!councilTrial.available()) return 0;
+            try {
+                return councilTrial.open(mediaBytes(ptr,len>>>0)).then(ok => () => {councilStats();return ok?1:0;});
+            } catch (_) { councilTrial.close(); return 0; }
+        },
+        host_council_frame: (frame,last,width,height) => {
+            const ok=councilTrial.schedule(frame>>>0,last>>>0,width>>>0,height>>>0);
+            councilStats();
+            return ok?1:0;
+        },
         host_modern_open: (id, ptr) => {
             if (!independentMedia) return 0;
             try {
@@ -768,5 +792,6 @@ export async function runGame(opts) {
         exports.asyncify_start_rewind(asyncData);
     }
     host.host_music_stop();
+    councilTrial.dispose();councilStats();
     return code;
 }

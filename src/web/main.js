@@ -732,7 +732,10 @@ async function play(store) {
             if (councilClip) {
                 env.CIV2_T025_COUNCIL_SHADOW = '1';
                 env.CIV2_T025_COUNCIL_ERA = councilEra;
-                if (councilRender) env.CIV2_T025_COUNCIL_RENDER = '1';
+                if (councilRender) {
+                    env.CIV2_T025_COUNCIL_RENDER = '1';
+                    if (query.get('councilStateOnly') === '1') env.CIV2_T025_COUNCIL_STATE_ONLY = '1';
+                }
             }
         } catch (error) {
             councilClip = null;

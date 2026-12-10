@@ -83,6 +83,15 @@ for (const name of ['host_council_open', 'host_council_frame', 'host_council_clo
 assert.match(startupSource, /councilShadow/);
 assert.match(startupSource, /chooseLocalCouncilShadow/);
 assert.match(hostBridgeSource, /createCouncilNativeTrial/);
+// T025 provider teardown must cover WASM setup and every game-loop exit, including throws.
+const wasmSetup = hostBridgeSource.indexOf('const wasm = await opts.wasm;');
+const cleanupFinally = hostBridgeSource.lastIndexOf('} finally {');
+assert.ok(wasmSetup >= 0 && cleanupFinally > wasmSetup);
+const teardown = hostBridgeSource.slice(cleanupFinally, hostBridgeSource.indexOf('\n    }', cleanupFinally));
+assert.match(teardown, /councilTrial\.dispose\(\)/);
+assert.match(teardown, /host\.host_music_stop\(\)/);
+assert.match(hostBridgeSource, /host_quit: \(\) => \{ independentMedia\?\.close\(\); closeCouncil\(\); \}/);
+assert.match(hostBridgeSource, /const closeCouncil=\(\)=>\{councilTrial\.close\(\);councilStats\(\);\}/);
 assert.match(startupSource, /independentMedia\?\.dispose\(\)/);
 
 // // the desktop's scale (host.h's examples)

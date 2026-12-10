@@ -728,8 +728,15 @@ async function play(store) {
     if (!new URLSearchParams(location.search).has('log'))
         env.CIV2_HOOK_LOG = '/dev/null';
     // (tests, src/web/test/smoke.mjs: files and settings of a replay)
-    if (window.civ2Test)
-        await window.civ2Test(fs, env);
+    if (window.civ2Test) {
+        try {
+            await window.civ2Test(fs, env);
+        } catch (error) {
+            independentMedia?.dispose();
+            independentMedia = null;
+            throw error;
+        }
+    }
     let code;
     try {
         window.civ2Stats = {};

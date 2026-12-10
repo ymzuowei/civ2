@@ -6,8 +6,8 @@ const payload=new Uint8Array([3,4]),pcm=new Uint8Array([128,129,130,131]);
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const v={offset:40,bytes:2,sha256:hash(payload),
     config:{codec:'avc1.42001e',codedWidth:2,codedHeight:2,description:[1,66,0,30,255,225,0]},
-    table:{nativeStart:0,samples:[{ptsUs:0,durationUs:66667,offset:0,size:1,key:true},
-        {ptsUs:66667,durationUs:66667,offset:1,size:1,key:false}]}};
+    table:{nativeStart:0,samples:[{ptsUs:0,durationUs:133333,offset:0,size:1,key:true},
+        {ptsUs:133333,durationUs:66667,offset:1,size:1,key:false}]}};
 const clock={nativeStart:0,scale:1,rate:15,durationUs:200000,slotToPicture:[0,null,1]};
 const audio={mode:'pcm',channels:1,sampleRate:22050,bits:8,scale:1,rate:22050,frames:4,bytes:4,sha256:hash(pcm),offset:0};
 const encode=new TextEncoder();
@@ -25,6 +25,12 @@ const originalDecoder=globalThis.VideoDecoder;
 globalThis.VideoDecoder={isConfigSupported:async()=>({supported:true})};
 try{
     const row={id:'COUNCIL0',video:v,clock,audio};
+    // A native null slot stretches the preceding picture's duration; it must
+    // not be collapsed into a dense AVC timestamp sequence.
+    const [badDenseFile,badDensePin]=companion({...row,video:{...v,table:{...v.table,
+        samples:[{...v.table.samples[0],durationUs:66667},v.table.samples[1]]}}});
+    await assert.rejects(readIndependentDirectory(video,badDenseFile,badDensePin,
+        {subtle:webcrypto.subtle}),/MODERN_DENSE_CLOCK/);
     const [file,pin]=companion(row);
     const dir=await readIndependentDirectory(video,file,pin,{subtle:webcrypto.subtle});
     assert.equal(await dir.load('COUNCIL1'),null);

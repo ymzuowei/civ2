@@ -47,7 +47,6 @@ Therefore the integration must explicitly establish a minimal dependency closure
 
 - Audit record is present in this branch; canonical branch is `integration/CIV2-T015-native-ready`, based directly on Native `main` at `bb7a737a7b81f20883b00e838c37da6654bfadfc`.
 - Runtime slice is present on the canonical branch: frame/range providers, local/hosted pack reader, Opening verifier/lifecycle, standalone media reader, and focused fixtures.
-- The runtime slice adds the sparse frame provider, range provider, opening verifier/lifecycle, local/hosted pack range provider, standalone media reader, and focused unit fixtures.
 - These modules are not yet wired into the Native game event path. This is a staged prerequisite commit, not a completed T015 integration.
 - Sparse-slot clock semantics from PR #43 are present in `standalone_media.js`; the fixture covers `[0, null, 1]` and rejects dense one-tick timing. CI validation is still outstanding.
 - Native `host.h` and `video.c` remain unintegrated; `host.js` and `main.js` also do not yet bind `host_modern_open/frame/audio/close` or select the independent-media player. The historical Native patch also includes T025 Council bridge calls; those modules/ABI are absent from this branch and must be either added as a minimal dependency closure or cleanly separated from the T015 media ABI.
@@ -71,5 +70,13 @@ Therefore the integration must explicitly establish a minimal dependency closure
 ## Branch hygiene and current head
 
 - Use only `integration/CIV2-T015-native-ready` as the canonical integration work branch. Earlier experimental branches (`integration/CIV2-T015-native`, `-audited`, `-current`, `-runtime`) are historical workspaces and must not be merged.
-- Latest recorded integration commit: `70f4e68f3acc775bf914d94184bf24d5a3a92689` (T015 test-runner dependency isolation).
+- Latest recorded integration commit: `ab6af13001621f80bc41d2d47642d5c9072bbbf9` (status and branch-governance record correction).
 - The branch has not been merged to `main`; no PR is open; no Native build, WASM build, browser playback test, or HRLD regression is claimed as passing.
+
+## ABI integration design gate
+
+Before editing Native playback code, preserve the distinction between opaque T015 AVC clips and the later HRLD keyed/transparency path. The historical T015 PR #25 declares a 3-argument `host_modern_frame(frame, rgba, bytes)` import and its `video.c` adapter calls a `draw_frame_rgb()` helper that exists only on the divergent T015/T025 feature base, not on Native `main`. Native `main` currently has the original Indeo/YUV `draw_frame()` path with mask-aware rendering. Therefore the historical `video.c` patch is not self-contained and must not be copied verbatim.
+
+The next ABI change must be designed against the current Candidate mask contract before it is committed: T015 opaque frames must remain compatible, and HRLD must retain its explicit mask/transparency channel. Do not silently downgrade the frame ABI to the historical 3-argument form or conflate RGBA alpha with the separate mask until the Candidate contract has been inspected. The adapter should reuse the existing Native draw/HD path or add a narrowly tested RGBA+mask rendering helper, rather than importing the entire T025 Council bridge.
+
+Verified missing T025-era files on this branch include `src/web/council_native_trial.js`, `src/web/council_host_bridge.js`, and their corresponding test modules. They are not currently referenced by the three focused T015 tests. Do not add them merely to satisfy the historical full `unit.mjs` from the feature branch; the general runner is now reset to Native `main` plus only the Opening, local-pair, and standalone-media tests.

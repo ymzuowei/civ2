@@ -3,6 +3,8 @@
 
 import {MemFS} from './wasi.js';
 import {runGame} from './host.js';
+import {hostedMediaPin,hostedAudioPin,openLocalRangePack} from './council_local_pair.js';
+import {readIndependentDirectory,createIndependentPlayer} from './standalone_media.js';
 import {openStore} from './store.js';
 import {unzip} from './zip.js';
 import {exportSaves, importSaves} from './saves.js';
@@ -681,7 +683,43 @@ async function play(store) {
     canvas.focus();
     // (the platform's log: ?log, in the console)
     // (Auto, the system's language: English)
+    // Independent T015 media is opt-in: published immutable pins, or the
+    // owner-only localhost replay path with an explicit audio-pack pin.
+    let independentMedia = null, mediaVideo = null, mediaAudio = null;
+    const remoteVideoPin = hostedMediaPin(document, location.origin);
+    const remoteAudioPin = hostedAudioPin(document, location.origin);
+    const localMediaReplay = window.civ2TestStandaloneMedia === true &&
+        ['localhost', '127.0.0.1'].includes(location.hostname) &&
+        query.get('mediaStandalone') === '1';
+    if (remoteVideoPin || localMediaReplay) {
+        try {
+            let directory, audioPin;
+            if (remoteVideoPin) {
+                if (!remoteAudioPin) throw Error('HOSTED_AUDIO_PIN_MISSING');
+                audioPin = remoteAudioPin;
+                mediaVideo = await openLocalRangePack({hosted: remoteVideoPin, timeoutMs: 30000});
+                mediaAudio = await openLocalRangePack({hostedAudio: remoteAudioPin, timeoutMs: 30000});
+                directory = await readIndependentDirectory(mediaVideo, mediaAudio, audioPin, {videoPin: remoteVideoPin});
+            } else {
+                const match = /^([a-f0-9]{64}):([1-9][0-9]{0,9})$/.exec(query.get('mediaAudio') || '');
+                if (!match) throw Error('MODERN_AUDIO_PIN');
+                audioPin = {sha: match[1], size: Number(match[2])};
+                mediaVideo = await openLocalRangePack({standaloneLocal: true, timeoutMs: 30000});
+                mediaAudio = await openLocalRangePack({standaloneAudio: audioPin, timeoutMs: 30000});
+                directory = await readIndependentDirectory(mediaVideo, mediaAudio, audioPin);
+            }
+            independentMedia = createIndependentPlayer(directory);
+            window.civ2StandaloneMedia = {state: 'VERIFIED_DIRECTORY'};
+        } catch (error) {
+            mediaVideo?.dispose();
+            mediaAudio?.dispose();
+            window.civ2StandaloneMedia = {state: 'UNAVAILABLE'};
+            console.warn('Standalone media:', error?.message || error);
+        }
+    }
     const env = {CIV2_DATA: DATA, CIV2_SYSTEM_LANG: 'en'};
+    if (independentMedia)
+        env.CIV2_T015_INDEPENDENT_MEDIA = '1';
     // Browser-only startup policy; do not send a fake mouse click to the
     // game or alter its modal input. This env is runtime-only: no CIV.INI,
     // imported E: media or IndexedDB save changes.
@@ -695,7 +733,7 @@ async function play(store) {
     let code;
     try {
         window.civ2Stats = {};
-        code = await runGame({wasm: site.wasm, fs,
+        code = await runGame({wasm: site.wasm, fs, independentMedia,
                               onFrame: () => {
                                   timing.frame = Math.round(performance.now());
                                   $('loading').hidden = true;
@@ -721,6 +759,8 @@ async function play(store) {
         console.error(e);
         status(t('web.stopped', e.message));
     }
+    independentMedia?.dispose();
+    independentMedia = null;
     await window.civ2Flush();
     running = null;
     $('game').hidden = true;

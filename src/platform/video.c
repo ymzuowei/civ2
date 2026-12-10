@@ -492,6 +492,15 @@ LONG WINAPI AVIStreamFindSample(PAVISTREAM ps, LONG pos, LONG flags)
     int step = (flags & FIND_NEXT) ? 1 : -1;
     if (!s || !s->n)
         return -1;
+#ifdef __wasm__
+    {
+        AviStreamRef *r = obj_get((Handle)ps, OBJ_AVISTREAM);
+        if (r && r->file->modern) {
+            LONG count = stream_length(s);
+            return pos < 0 ? 0 : pos >= count ? count - 1 : pos;
+        }
+    }
+#endif
     if (sample_size(s))         /* every sample of an audio stream is a key */
         return pos < 0 ? 0 : pos >= stream_length(s) ? stream_length(s) - 1 : pos;
     if (pos < 0) pos = 0;

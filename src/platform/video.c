@@ -90,7 +90,7 @@ static int modern_name(const char *name, char id[16])
     const char *base = name, *p;
     size_t n, i;
     if (!getenv("CIV2_T015_INDEPENDENT_MEDIA")) return 0;
-    for (p = name; *p; ++p) if (*p == '/' || *p == '\\\\') base = p + 1;
+    for (p = name; *p; ++p) if (*p == '/' || *p == '\\') base = p + 1;
     n = strlen(base);
     if (n < 5 || n - 4 >= 16 || strcasecmp(base + n - 4, ".AVI")) return 0;
     /* Explicit T015 media allow-list. Keep this independent of T025 Council
@@ -114,7 +114,9 @@ static HRESULT modern_open(PAVIFILE *pf, const char *id)
     AviFile *a;
     Stream *s;
     BITMAPINFOHEADER *bi;
-    int status = host_modern_open(id, v);
+    int status;
+    if (modern_owner) return AVIERR_FILEOPEN;
+    status = host_modern_open(id, v);
     if (status == 2) return AVIERR_NODATA; /* explicitly not converted: legacy fallback */
     if (status != 1) return AVIERR_FILEOPEN;
     if (!v[0] || v[0] > 1024 || !v[1] || v[1] > 768 ||
@@ -129,7 +131,6 @@ static HRESULT modern_open(PAVIFILE *pf, const char *id)
         host_modern_close();
         return AVIERR_FILEOPEN;
     }
-    if (modern_owner) { host_modern_close(); return AVIERR_FILEOPEN; }
     a = calloc(1, sizeof *a);
     if (!a) { host_modern_close(); return AVIERR_FILEOPEN; }
     a->modern = 1;
@@ -242,6 +243,15 @@ HRESULT WINAPI AVIFileOpenA(PAVIFILE *pf, LPCSTR name, UINT mode, LPCLSID handle
     long movi = 0;
     (void)mode; (void)handler;
     *pf = 0;
+#ifdef __wasm__
+    {
+        char modern_id[16];
+        if (modern_name(name, modern_id)) {
+            HRESULT hr = modern_open(pf, modern_id);
+            if (hr != AVIERR_NODATA) return hr;
+        }
+    }
+#endif
     plat_host_path(name, host, sizeof host, 0);
     f = fopen(host, "rb");
     if (!f) {
@@ -278,6 +288,12 @@ ULONG WINAPI AVIFileRelease(PAVIFILE pf)
         free(a->streams[i].fmt);
         free(a->streams[i].samples);
     }
+#ifdef __wasm__
+    if (a == modern_owner) {
+        host_modern_close();
+        modern_owner = NULL;
+    }
+#endif
     free(a->data);
     free(a);
     obj_free((Handle)pf);

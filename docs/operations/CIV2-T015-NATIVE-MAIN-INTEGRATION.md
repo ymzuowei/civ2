@@ -219,3 +219,16 @@ The first end-to-end T015 media path is now ported on the integration branch, wi
 7. **Legacy regression:** exercise a legacy Indeo AVI and the HRLD envoy path independently. T015 remains opaque-only; HRLD transparency/mask acceptance belongs to the separate T027 follow-up.
 
 A green source-unit/WASM compile run is necessary but not sufficient for PR readiness. Do not mark the independent playback path manually accepted until this matrix has been exercised in a browser with the pinned media artifacts.
+
+
+## Owner-local runner compatibility audit (read-only, 2026-12-11)
+
+The protected `ymzuowei/civ2-web/scripts/serve_hosted_local.py` was inspected read-only; it was not edited.
+
+- Its printed localhost URL supplies `mediaStandalone=1` and the exact `mediaAudio=<sha>:<bytes>` pin, and it injects `window.civ2TestStandaloneMedia=true`. It patches only the V3 local pack pin in `council_local_pair.js` and serves the paired V4 audio route. The Native page now names the owner-only gate `localStandalone` to match this runner's source preflight.
+- The runner's `validate_native_build` also requires a `council_native_trial.js` file in the assembled site. That module is intentionally absent from this T015-only Native branch and from Native main; it belongs to the separate T025 Council trial path. We did not add a dummy file or import T025 code merely to satisfy the runner.
+- Therefore, the protected runner can only be used with an assembled TrustedBuild/site that already supplies its required shared T025 web asset, or after a separately approved runner-contract change. Do not treat a plain T015-only `build/web` directory as runner-compatible without checking this preflight.
+- Workflow run `48624069773` (run #20) passed both jobs after aligning the `localStandalone` marker. Run `48624274626` (run #21) passed both jobs after adding the marker assertion to Web unit tests.
+- Latest branch comparison: 32 commits ahead / 0 behind Native main, 16 changed paths. Native main is still untouched; no PR or merge.
+
+The next acceptance step is not another source refactor: assemble the exact pinned local site in a runner-compatible TrustedBuild, verify the preflight, then execute the browser matrix above. If no such TrustedBuild is available, pause before changing the protected runner or adding T025 compatibility code.

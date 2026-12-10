@@ -198,3 +198,24 @@ The first end-to-end T015 media path is now ported on the integration branch, wi
 - Workflow run `48622792587` (run #14) passed both jobs after adding source-contract assertions for all four imports and the page-to-host-to-Native bridge.
 - The tests establish source wiring and successful WASM compilation. They do **not** establish browser playback, original game AVI call-order compatibility, audio synchronization, or user manual acceptance. Those remain explicit next validation gates.
 - Latest branch comparison: 25 commits ahead / 0 behind Native main, 16 changed paths. Native main remains unchanged; no PR has been opened and no merge has occurred.
+
+
+## Follow-up hardening and manual acceptance gate (2026-12-11)
+
+- Added cleanup if the pre-run test hook throws: the independent player is disposed before the error propagates.
+- Extended source-contract tests to verify that the legacy renderer still receives a null-RGBA call and that T025 bridge symbols (`media_trial_owner`, `trial_extra_name`, `host_council_*`) do not leak into the Native T015 port.
+- Workflow run `48623458128` (run #17) correctly built the WASM C module but failed the Web test because its first T025-exclusion assertion rejected ordinary `COUNCIL*.AVI` allow-list literals and a comment. The assertion was narrowed to implementation symbols; no product code or validation behavior was weakened.
+- Workflow run `48623604133` (run #18) passed both Web unit tests and the WASM C build/artifact upload with the corrected guard.
+- Latest branch comparison at this update: 29 commits ahead / 0 behind Native main, 16 changed paths. Native main remains unchanged; no PR or merge.
+
+### Required manual/browser acceptance before proposing a PR
+
+1. **Default-off check:** load the normal Native main page without hosted media meta pins and without the localhost replay flag. Confirm no independent media HEAD/range requests occur and the environment flag is absent.
+2. **Local pinned path:** on localhost only, set the owner test flag and `mediaStandalone=1`, with a valid `mediaAudio=<sha256>:<bytes>` pin. Confirm both packs pass their immutable pin and schema checks before the player is passed to WASM.
+3. **Clip coverage:** exercise Council0–2, Anarchy0–2, Wonder IDs present in the directory, Launch and WINWIN. Confirm PCM audio is copied exactly and verified-silent entries remain silent.
+4. **Legacy exceptions:** verify only Wonder03, Wonder12 and Wonder26 may return the explicit legacy-fallback status. A missing/invalid converted entry for any other allow-listed clip must fail closed rather than silently opening an original AVI.
+5. **Frame clock:** test forward seek, backward seek, repeated frame requests, sparse empty native slots, and natural EOF. Empty slots must leave the existing destination untouched; repeated frame requests must not corrupt decoder state.
+6. **Ownership/cleanup:** close a clip, open another, exit the game, and force a pre-run test-hook failure. Confirm no stale modern owner, decoder, PCM buffer, or pack range remains.
+7. **Legacy regression:** exercise a legacy Indeo AVI and the HRLD envoy path independently. T015 remains opaque-only; HRLD transparency/mask acceptance belongs to the separate T027 follow-up.
+
+A green source-unit/WASM compile run is necessary but not sufficient for PR readiness. Do not mark the independent playback path manually accepted until this matrix has been exercised in a browser with the pinned media artifacts.

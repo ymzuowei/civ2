@@ -136,6 +136,29 @@ export async function runGame(opts) {
             e++;
         return latin.decode(m.subarray(p, e));
     };
+    // Validate WASM32 spans before copying media bytes across the import ABI.
+    const mediaBytes = (pointer, length) => {
+        const buffer = memory.buffer, offset = pointer >>> 0;
+        if (!Number.isSafeInteger(length) || length < 0 ||
+            offset > buffer.byteLength || length > buffer.byteLength - offset)
+            throw new RangeError('Invalid WASM32 media span');
+        return new Uint8Array(buffer, offset, length);
+    };
+    const mediaWords = (pointer, count) => {
+        const buffer = memory.buffer, offset = pointer >>> 0;
+        if (!Number.isSafeInteger(count) || count !== 12 || offset % 4 ||
+            offset > buffer.byteLength || count * 4 > buffer.byteLength - offset)
+            throw new RangeError('Invalid WASM32 media metadata span');
+        return new Uint32Array(buffer, offset, count);
+    };
+    const mediaString = (pointer) => {
+        const m = new Uint8Array(memory.buffer), start = pointer >>> 0;
+        if (start >= m.byteLength) throw new RangeError('Invalid WASM32 media string');
+        let end = start;
+        while (end < m.byteLength && m[end]) end++;
+        if (end === m.byteLength) throw new RangeError('Unterminated WASM32 media string');
+        return latin.decode(m.subarray(start, end));
+    };
 
     // -- input: events queued for the game; a wait resolved by the next one
     const queue = [];
@@ -346,9 +369,16 @@ export async function runGame(opts) {
     const net = makeNet(opts.relay, globalThis.WebSocket, opts.onRelayUnreachable);
 
     // -- the module's imports
+    const independentMedia = opts.independentMedia || null;
     const host = {
         host_init: () => 1,
-        host_quit: () => {},
+        host_quit: () => { independentMedia?.close(); },
+        host_modern_close: () => independentMedia?.close(),
+        host_modern_audio: (offset, ptr, len) => {
+            try {
+                return independentMedia?.audio(offset >>> 0, mediaBytes(ptr, len >>> 0)) ? 1 : 0;
+            } catch (_) { return 0; }
+        },
         host_base_path: (buf, size) => {
             if (size)
                 new Uint8Array(memory.buffer)[buf] = 0;
@@ -608,6 +638,35 @@ export async function runGame(opts) {
         while (performance.now() < end);
     };
     const blocking = {
+        host_modern_open: (id, ptr) => {
+            if (!independentMedia) return 0;
+            try {
+                return independentMedia.open(mediaString(id)).then((info) => () => {
+                    if (info === null) return 2; // exact, explicitly classified legacy fallback
+                    if (!info || info.length !== 12) return 0;
+                    try {
+                        mediaWords(ptr, info.length).set(info);
+                        return 1;
+                    } catch (_) {
+                        independentMedia.close();
+                        return 0;
+                    }
+                }, () => () => 0);
+            } catch (_) { return 0; }
+        },
+        host_modern_frame: (frame, ptr, len) => {
+            if (!independentMedia) return 0;
+            try {
+                return independentMedia.frame(frame >>> 0).then((result) => () => {
+                    if (result?.empty) return 2; // sparse native frame slot
+                    if (!result?.rgba || result.rgba.byteLength !== (len >>> 0)) return 0;
+                    try {
+                        mediaBytes(ptr, len >>> 0).set(result.rgba);
+                        return 1;
+                    } catch (_) { return 0; }
+                }, () => () => 0);
+            } catch (_) { return 0; }
+        },
         host_poll_event: (out) => {
             if (queue.length)
                 return take(out);

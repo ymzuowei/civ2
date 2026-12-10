@@ -135,3 +135,36 @@ The following was checked directly against Native main and the published T015 so
 - It is limited to pull requests targeting main, pushes to this integration branch, and manual dispatch. It has read-only contents permission and only retains the compiled intermediate artifact for one day. It does not publish releases, update latest, or change the existing release workflow.
 - The workflow file was fetched back and checked after creation. GitHub did not yet report a workflow run for the commit at the time of this record; therefore no test or build pass is claimed. If push-trigger execution is not available on the feature branch, manual dispatch or the first PR will be used to invoke it.
 - Canonical branch is now 12 commits ahead / 0 behind Native main, with 12 changed paths. Native ABI, video renderer and browser runtime wiring remain unimplemented; this workflow currently validates the staged modules and existing WASM C build only.
+
+
+## Detailed Native and browser lifecycle map (2026-12-11)
+
+The published T015 implementation was re-read at `93822d49369f7ec40e67d404b435a5fe89e62755`, alongside the canonical integration branch. This narrows the port to the following lifecycle; it is not permission to copy the historical files wholesale.
+
+| Area | Published T015 behavior | Required mainline treatment |
+|---|---|---|
+| `src/host/host.h` | Four WASM imports: `host_modern_open`, `host_modern_close`, `host_modern_audio`, and the 3-argument `host_modern_frame(frame, rgba, bytes)`. | Add only these four declarations under `__wasm__`. Exclude all `host_council_*` imports. |
+| `AviFile` / `AVIFileOpenA` | A synthetic AVI object represents one verified independent clip; metadata is range-checked before streams are exposed. | Add a modern-owner state and strict independent clip allow-list. Do not copy the historical `trial_extra_name` helper or its Council trial coupling. |
+| `AVIStreamRead` | Video samples return their native frame index; audio reads exact PCM byte ranges through `host_modern_audio`. | Port the modern-only branch while leaving original AVI sample reads unchanged. Preserve bounds and exact byte counts. |
+| `AVIFileRelease` | Releases the modern browser owner exactly once. | Keep one owner and one close path, including partial-open failures. Exclude Council shadow-owner cleanup. |
+| `Codec` / `ICLocate` / `ICSendMessage` | Modern codec tag selects a synthetic decoder; frame callbacks return opaque RGBA and sparse empty slots are status 2. | Add a modern flag and bounded RGBA scratch buffer. Preserve the legacy IV41 decoder and no-picture semantics. |
+| `draw_frame_rgb` | Shared renderer accepts optional RGBA; null retains original YUV/mask/key handling. | Extract the RGBA branch without changing the existing Indeo/YUV path. Keep the 3-argument T015 ABI opaque-only; no HRLD mask semantics. |
+| `ICClose` | Releases the Indeo decoder and modern RGBA scratch allocation. | Free each resource exactly once; do not carry over Council counters or render-elision state. |
+| `src/web/host.js` | `runGame(opts)` maps four imports to `opts.independentMedia`; open/frame are async blocking imports, close/audio are synchronous. | Port only the modern callback wiring and memory-copy checks. The historical file imports `council_native_trial.js` and contains T025 Council state; do not copy that dependency. |
+| `src/web/main.js` | Opens pinned video/audio ranges, verifies the directory, creates the independent player, passes it to `runGame`, then disposes it. | Port the smallest startup/cleanup slice. Avoid historical T025 Council modes, opening experiments, diagnostics, and unrelated startup changes. |
+
+The historical modern AVI adapter also relies on a single active modern owner. Its allow-list must be authored independently from the exact published T015 manifest; the historical `trial_extra_name` currently bundles Anarchy, Wonder, Launch and WINWIN names with Council-trial logic. Do not infer the final list from that helper alone. Confirm it against the current V4 directory and add allow-list tests before wiring.
+
+### Current CI result and fixture correction
+
+- The focused workflow ran on commit `ba0bdf7433045e7364abd76996d72330b0f692ce`, run `48616507076`.
+- `wasm-c` completed successfully: existing WASI toolchain installation, `python3 tools/build_port.py module c`, and one-day artifact upload all passed.
+- `web-unit` failed in `src/web/test/standalone_media.mjs`: the negative dense-clock fixture shortened the first sample duration but left the next PTS unchanged. The earlier `planCouncilSeek` validation therefore correctly raised `SAMPLE_ORDER` before the intended `MODERN_DENSE_CLOCK` assertion.
+- Corrected the fixture in commit `c6e594046a92721cd108f6ca7101ea2ba130ee55`: the second sample PTS/duration now move together, preserving a valid contiguous sample table while still violating the sparse native-slot clock. This is a fixture correction, not a validator relaxation.
+- The corrected commit has not yet been rerun by CI at the time of this record. No Web test pass is claimed.
+
+### Superseding branch status (2026-12-11)
+
+- Canonical integration branch comparison: 13 commits ahead / 0 behind Native main; 12 changed paths before the fixture correction.
+- The branch still contains staged Web modules and the validation workflow only. Native ABI, `video.c` renderer/codec changes, and `host.js`/`main.js` runtime wiring are not implemented.
+- No PR has been opened; Native main remains unchanged. The HRLD mask-aware Candidate ABI remains a separate T027 follow-up.

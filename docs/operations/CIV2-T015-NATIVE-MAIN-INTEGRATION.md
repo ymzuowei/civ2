@@ -2,7 +2,7 @@
 
 Status: IN PROGRESS
 Target: `main`
-Integration branch: `integration/CIV2-T015-native`
+Integration branch: `integration/CIV2-T015-native-current`
 Base commit: `bb7a737a7b81f20883b00e838c37da6654bfadfc`
 
 ## Decision

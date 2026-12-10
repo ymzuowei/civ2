@@ -14,6 +14,9 @@
 #include "plat_files.h"
 #include "../third_party/indeo4/iv41.h"
 #include "hd.h"
+#ifdef __wasm__
+#include "../host/host.h"
+#endif
 
 #ifndef DRV_USER
 #define DRV_USER 0x4000
@@ -66,7 +69,110 @@ typedef struct {
     long size;
     Stream streams[MAX_STREAMS];
     int nstreams;
+#ifdef __wasm__
+    int modern;
+#endif
 } AviFile;
+
+#ifdef __wasm__
+/* One independent browser-backed clip may own the Win32 AVI adapter at a
+ * time. Its lifetime ends at AVIFileRelease, including partial failures. */
+static AviFile *modern_owner;
+#define MODERN_FCC FCC('C','2','M','4')
+
+static void modern_put32(unsigned char *p, DWORD n)
+{ p[0]=(unsigned char)n;p[1]=(unsigned char)(n>>8);p[2]=(unsigned char)(n>>16);p[3]=(unsigned char)(n>>24); }
+static void modern_put16(unsigned char *p, WORD n)
+{ p[0]=(unsigned char)n;p[1]=(unsigned char)(n>>8); }
+
+static int modern_name(const char *name, char id[16])
+{
+    const char *base = name, *p;
+    size_t n, i;
+    if (!getenv("CIV2_T015_INDEPENDENT_MEDIA")) return 0;
+    for (p = name; *p; ++p) if (*p == '/' || *p == '\\\\') base = p + 1;
+    n = strlen(base);
+    if (n < 5 || n - 4 >= 16 || strcasecmp(base + n - 4, ".AVI")) return 0;
+    /* Explicit T015 media allow-list. Keep this independent of T025 Council
+       trial selection and never accept arbitrary filenames from the game. */
+    if (strcasecmp(base, "COUNCIL0.AVI") && strcasecmp(base, "COUNCIL1.AVI") &&
+        strcasecmp(base, "COUNCIL2.AVI") && strcasecmp(base, "ANARCHY0.AVI") &&
+        strcasecmp(base, "ANARCHY1.AVI") && strcasecmp(base, "ANARCHY2.AVI") &&
+        strcasecmp(base, "LAUNCH.AVI") && strcasecmp(base, "WINWIN.AVI") &&
+        !(n == 12 && !strncasecmp(base, "WONDER", 6) &&
+          base[6] >= '0' && base[6] <= '2' && base[7] >= '0' && base[7] <= '9' &&
+          (base[6] != '2' || base[7] <= '7') && !strcasecmp(base + 8, ".AVI")))
+        return 0;
+    for (i = 0; i < n - 4; ++i) id[i] = (char)toupper((unsigned char)base[i]);
+    id[n - 4] = 0;
+    return 1;
+}
+
+static HRESULT modern_open(PAVIFILE *pf, const char *id)
+{
+    uint32_t v[12] = {0};
+    AviFile *a;
+    Stream *s;
+    BITMAPINFOHEADER *bi;
+    int status = host_modern_open(id, v);
+    if (status == 2) return AVIERR_NODATA; /* explicitly not converted: legacy fallback */
+    if (status != 1) return AVIERR_FILEOPEN;
+    if (!v[0] || v[0] > 1024 || !v[1] || v[1] > 768 ||
+        !v[2] || v[2] > v[3] || (uint64_t)v[3] > (uint64_t)v[2] * 120 ||
+        v[3] > 1000000000u || !v[4] || v[4] > 36000 ||
+        (v[5] && ((v[5] != 1 && v[5] != 2) || v[6] < 4000 || v[6] > 48000 ||
+                  (v[7] != 8 && v[7] != 16) || !v[8] || !v[9] ||
+                  (uint64_t)v[8] * v[6] != v[9] || !v[10] ||
+                  (uint64_t)v[10] * v[5] * v[7] / 8 != v[11] ||
+                  v[11] > 128u * 1024 * 1024)) ||
+        (!v[5] && (v[6] || v[7] || v[8] || v[9] || v[10] || v[11]))) {
+        host_modern_close();
+        return AVIERR_FILEOPEN;
+    }
+    if (modern_owner) { host_modern_close(); return AVIERR_FILEOPEN; }
+    a = calloc(1, sizeof *a);
+    if (!a) { host_modern_close(); return AVIERR_FILEOPEN; }
+    a->modern = 1;
+    a->nstreams = v[5] ? 2 : 1;
+    s = &a->streams[0];
+    s->n = (int)v[4];
+    modern_put32(s->strh, FCC('v','i','d','s'));
+    modern_put32(s->strh + 4, MODERN_FCC);
+    modern_put32(s->strh + 20, v[2]);
+    modern_put32(s->strh + 24, v[3]);
+    modern_put32(s->strh + 32, v[4]);
+    modern_put32(s->strh + 36, 4);
+    modern_put16(s->strh + 52, (WORD)v[0]);
+    modern_put16(s->strh + 54, (WORD)v[1]);
+    s->fmt_size = 40;
+    s->fmt = calloc(1, 40);
+    if (!s->fmt) goto failed;
+    bi = (BITMAPINFOHEADER *)s->fmt;
+    bi->biSize = 40; bi->biWidth = (LONG)v[0]; bi->biHeight = (LONG)v[1];
+    bi->biPlanes = 1; bi->biBitCount = 32; bi->biCompression = MODERN_FCC; bi->biSizeImage = 4;
+    if (v[5]) {
+        DWORD align = v[5] * v[7] / 8;
+        s = &a->streams[1];
+        s->bytes = v[11]; s->n = 1;
+        modern_put32(s->strh, FCC('a','u','d','s'));
+        modern_put32(s->strh + 20, v[8]); modern_put32(s->strh + 24, v[9]);
+        modern_put32(s->strh + 32, v[10]); modern_put32(s->strh + 44, align);
+        s->fmt_size = 18; s->fmt = calloc(1, 18);
+        if (!s->fmt) goto failed;
+        modern_put16(s->fmt, 1); modern_put16(s->fmt + 2, (WORD)v[5]);
+        modern_put32(s->fmt + 4, v[6]); modern_put32(s->fmt + 8, v[6] * align);
+        modern_put16(s->fmt + 12, (WORD)align); modern_put16(s->fmt + 14, (WORD)v[7]);
+    }
+    *pf = (PAVIFILE)obj_new(OBJ_AVIFILE, a);
+    if (!*pf) goto failed;
+    modern_owner = a;
+    return AVIERR_OK;
+failed:
+    free(a->streams[0].fmt); free(a->streams[1].fmt); free(a);
+    host_modern_close();
+    return AVIERR_FILEOPEN;
+}
+#endif
 
 typedef struct { AviFile *file; int index; } AviStreamRef;
 

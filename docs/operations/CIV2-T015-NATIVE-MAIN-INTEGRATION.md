@@ -126,3 +126,12 @@ The following was checked directly against Native main and the published T015 so
 - Do not trigger the full release workflow on Native main merely to validate this feature: it publishes the latest release and is not a safe PR validation target. Before the first code PR, add a narrowly scoped non-publishing validation workflow that reuses the existing build/test commands and avoids rebuilding the shared WASM C artifact more than once. Keep the normal release workflow unchanged.
 - JavaScript module tests also need an explicit invocation in that validation workflow. First inspect the repository's existing test/runtime conventions and available browser tooling; do not introduce a Node server dependency just to run browser-independent fixtures.
 - Latest canonical branch comparison after this documentation commit: 10 commits ahead, 0 behind Native main; 11 changed paths. No source ABI port has been committed.
+
+
+## Focused validation workflow added (2026-12-11)
+
+- Added .github/workflows/t015-native-validation.yml on the canonical integration branch (commit abd49f7b360f0de29bbdc6f7e3ce731e2e41d5c9).
+- It runs the existing browser-independent Web unit runner, which includes the three staged T015-focused modules, on Node 22; and separately installs the existing WASI toolchain and builds the shared WebAssembly C module once.
+- It is limited to pull requests targeting main, pushes to this integration branch, and manual dispatch. It has read-only contents permission and only retains the compiled intermediate artifact for one day. It does not publish releases, update latest, or change the existing release workflow.
+- The workflow file was fetched back and checked after creation. GitHub did not yet report a workflow run for the commit at the time of this record; therefore no test or build pass is claimed. If push-trigger execution is not available on the feature branch, manual dispatch or the first PR will be used to invoke it.
+- Canonical branch is now 12 commits ahead / 0 behind Native main, with 12 changed paths. Native ABI, video renderer and browser runtime wiring remain unimplemented; this workflow currently validates the staged modules and existing WASM C build only.

@@ -9,14 +9,15 @@ Base commit: `bb7a737a7b81f20883b00e838c37da6654bfadfc`
 
 This section supersedes earlier dated status snapshots below. Those snapshots are retained as history and are not current instructions or current branch state.
 
-- Current combined branch: `integration/CIV2-T015-T025-native-ready`, head `5a9cf4d9a098c0b0341eb51ebf478d8b83457c0a`.
+- Current combined branch: `integration/CIV2-T015-T025-native-ready`, head `215ef89c8a821725dea7a35f2b70189cad41e356` (latest docs-only commit).
 - Draft PR #46: https://github.com/ymzuowei/civ2/pull/46. It targets Native `main` at base SHA `bb7a737a7b81f20883b00e838c37da6654bfadfc`; PR is open, Draft, and not merged.
 - PR scope currently contains the T015 independent-media path and the selected T025 Council Shadow/sparse-media dependency closure. The long T025 feature branch was not merged wholesale; unrelated throne-batch/HD work remains excluded.
 - T015's published three-argument `host_modern_frame(frame, rgba, bytes)` ABI is preserved. T025 uses its separate `host_council_*` bridge. HRLD/ZMSK mask-aware ABI work remains excluded and separately gated.
 - Teardown hardening at head `5a9cf4d` changed only `src/web/host.js`, `src/web/test/unit.mjs`, and this document relative to pre-hardening head `d0937047eef944447930bfb0aaeb1a81b3bdabf8`; all other T015/T025 source files were unchanged by that hardening.
 - CI run #35 (`48644101237`) passed Web unit tests, focused T025 contracts, shared WASM build, full site assembly, shipped runtime-module checks, and artifact upload.
-- Artifact `t015-game-c`, ID `16455025961`, size 2,103,639 bytes, SHA-256 `b45fbd85e93440f82f37736354feb3013c481590904707e75e1f7136b06dba54`; expiry `2026-12-11T20:49:14Z`.
-- Remaining before merge: verify the exact artifact with the protected local-runner preflight; run browser UAT for Council 0/1/2, extended sparse media, render/state-only modes and default startup; exercise exceptional teardown dynamically; complete separate HRLD envoy transparency manual acceptance.
+- CI run #38 (`48645510533`) passed the same complete gate at the documentation-only head `215ef89c8a821725dea7a35f2b70189cad41e356`.
+- Run #38 artifact `t015-game-c`, ID `16455701421`, size 2,103,639 bytes, SHA-256 `c4f2e0d7b5ee976f196fe5974e7805cad22832e84f374d81f74190b0724c72b9`; it contains the generated Native C/WASM module source bundle (18 files), not a browser-deployable site ZIP. Expiry `2026-12-11T20:56:36Z`.
+- Remaining before merge: run the protected local-runner preflight against the exact generated build inputs/artifact; run browser UAT for Council 0/1/2, extended sparse media, render/state-only modes and default startup; exercise exceptional teardown dynamically; complete separate HRLD envoy transparency manual acceptance.
 - CI/source contracts are not browser UAT or proof of runtime resource release. PR #46 must remain Draft until all manual gates are recorded and the Owner explicitly approves merging.
 
 ## Decision

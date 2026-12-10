@@ -51,23 +51,23 @@ jobs:
       - name: Apply T015 overlays to the assembled Native site
         run: |
           set -euo pipefail
-          for script in \\
-            patch_t015_sparse_clock.py \\
-            patch_t015_sparse_shadow_consumer.py \\
-            patch_t015_sparse_pair_validator.py \\
+          for script in \
+            patch_t015_sparse_clock.py \
+            patch_t015_sparse_shadow_consumer.py \
+            patch_t015_sparse_pair_validator.py \
             patch_t015_dual_clock_schema.py; do
             python3 -B "civ2-web-overlay/scripts/$script" build/web
           done
       - name: Verify T015 overlay idempotency on the assembled site
         run: |
           set -euo pipefail
-          for script in \\
-            patch_t015_sparse_clock.py \\
-            patch_t015_sparse_shadow_consumer.py \\
-            patch_t015_sparse_pair_validator.py \\
+          for script in \
+            patch_t015_sparse_clock.py \
+            patch_t015_sparse_shadow_consumer.py \
+            patch_t015_sparse_pair_validator.py \
             patch_t015_dual_clock_schema.py; do
             output="$(python3 -B "civ2-web-overlay/scripts/$script" build/web)"
-            printf '%s\\n' "$output"
+            printf '%s\n' "$output"
             [[ "$output" == *ALREADY_APPLIED* ]]
           done
       - name: Verify the shipped T015 and T025 runtime modules

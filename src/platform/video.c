@@ -925,6 +925,20 @@ HIC WINAPI ICLocate(DWORD type, DWORD handler, LPBITMAPINFOHEADER in, LPBITMAPIN
 { API_TRACE();
     Codec *c;
     (void)type; (void)out; (void)mode;
+#ifdef __wasm__
+    if (modern_owner && in && in->biCompression == MODERN_FCC && handler == MODERN_FCC) {
+        Handle handle;
+        c = calloc(1, sizeof *c);
+        if (!c) return 0;
+        c->modern = 1;
+        c->width = in->biWidth;
+        c->height = in->biHeight < 0 ? -in->biHeight : in->biHeight;
+        video_palette(c->pal);
+        handle = obj_new(OBJ_CODEC, c);
+        if (!handle) { free(c); return 0; }
+        return (HIC)(uintptr_t)handle;
+    }
+#endif
     if (!(in && (in->biCompression == FCC('I', 'V', '4', '1') || in->biCompression == FCC('i', 'v', '4', '1'))) &&
         handler != FCC('I', 'V', '4', '1') && handler != FCC('i', 'v', '4', '1')) {
         DWORD k = in ? in->biCompression : handler;
@@ -977,6 +991,17 @@ LRESULT WINAPI ICSendMessage(HIC h, UINT msg, DWORD_PTR a, DWORD_PTR b)
         const ICDECOMPRESSEX *d = (const ICDECOMPRESSEX *)a;
         int w = d && d->lpbiSrc ? d->lpbiSrc->biWidth : c->width;
         int hh = d && d->lpbiSrc ? (d->lpbiSrc->biHeight < 0 ? -d->lpbiSrc->biHeight : d->lpbiSrc->biHeight) : c->height;
+#ifdef __wasm__
+        if (c->modern) {
+            if (!modern_owner || w != c->width || hh != c->height)
+                return ICERR_ERROR;
+            if (d && d->lpbiDst && d->lpbiDst->biBitCount == 8) {
+                memcpy(c->pal, (unsigned char *)d->lpbiDst + d->lpbiDst->biSize, sizeof c->pal);
+                c->lut_ok = 0;
+            }
+            return ICERR_OK;
+        }
+#endif
         if (!c->dec || w != c->width || hh != c->height) {
             iv41_close(c->dec);
             c->width = w;
@@ -990,6 +1015,40 @@ LRESULT WINAPI ICSendMessage(HIC h, UINT msg, DWORD_PTR a, DWORD_PTR b)
     case ICM_DECOMPRESSEX: {
         const ICDECOMPRESSEX *d = (const ICDECOMPRESSEX *)a;
         Iv41Frame fr;
+#ifdef __wasm__
+        if (c->modern) {
+            size_t bytes;
+            unsigned char *pixels;
+            int status;
+            if (!modern_owner || !d || !d->lpbiSrc || !d->lpSrc ||
+                d->lpbiSrc->biSizeImage != 4)
+                return ICERR_ERROR;
+            if ((d->dwFlags & ICDECOMPRESS_PREROLL) || !d->lpDst || !d->lpbiDst)
+                return ICERR_OK;
+            bytes = (size_t)c->width * (size_t)c->height * 4;
+            if (!bytes || bytes > 1024u * 768u * 4u) return ICERR_ERROR;
+            if (c->render_capacity != bytes) {
+                pixels = realloc(c->render_pixels, bytes);
+                if (!pixels) return ICERR_ERROR;
+                c->render_pixels = pixels;
+                c->render_capacity = bytes;
+            }
+            status = host_modern_frame(rd32(d->lpSrc), c->render_pixels, (uint32_t)bytes);
+            if (status == 2) return ICERR_OK; /* sparse native frame slot: preserve destination */
+            if (status != 1) return ICERR_ERROR;
+            memset(&fr, 0, sizeof fr);
+            fr.width = c->width;
+            fr.height = c->height;
+            draw_frame(c, &fr, d, c->render_pixels);
+            if (c->view) {
+                c->view[0] = d->xDst;
+                c->view[1] = d->yDst;
+                c->view[2] = d->dxDst ? d->dxDst : fr.width;
+                c->view[3] = d->dyDst ? d->dyDst : fr.height;
+            }
+            return ICERR_OK;
+        }
+#endif
         if (!c->dec || !d || !d->lpbiSrc || !d->lpSrc)
             return ICERR_ERROR;
         if (!iv41_decode(c->dec, d->lpSrc, (int)d->lpbiSrc->biSizeImage, &fr))
@@ -1027,6 +1086,9 @@ LRESULT WINAPI ICClose(HIC h)
     Codec *c = obj_get((Handle)(uintptr_t)h, OBJ_CODEC);
     if (c) {
         iv41_close(c->dec);
+#ifdef __wasm__
+        free(c->render_pixels);
+#endif
         free(c);
         obj_free((Handle)(uintptr_t)h);
     }

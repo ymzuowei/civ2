@@ -736,7 +736,6 @@ async function play(store) {
                 const pack = await chooseLocalMediaPack(openingSource, councilSource, pageLang,
                     Number(councilEra), councilEra === 'auto', mediaPack === '3');
                 councilClip = pack?.council ?? null;
-                if (pack) pack.opening = null; // T015 retains its own independent opening path.
             } else {
                 councilClip = await chooseLocalCouncilShadow(councilSource, pageLang, Number(councilEra), councilRender);
             }

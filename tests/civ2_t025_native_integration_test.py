@@ -51,9 +51,13 @@ class T025NativeIntegration(unittest.TestCase):
         self.assertIn("['localhost', '127.0.0.1'].includes(location.hostname)", self.main)
         self.assertIn("!window.civ2Test", self.main)
         self.assertIn("chooseLocalCouncilShadow", self.main)
+        self.assertIn("chooseLocalMediaPack", self.main)
+        self.assertIn("mediaPack === '3'", self.main)
+        self.assertIn("CIV2_T025_EXTENDED_MEDIA", self.main)
         self.assertIn("CIV2_T025_COUNCIL_SHADOW", self.main)
         self.assertIn("CIV2_T015_INDEPENDENT_MEDIA", self.main)
         self.assertIn("selected_council_name(base)", self.video)
+        self.assertIn("trial_extra_name(base)) return 0", self.video)
 
     def test_sparse_mapping_and_bounded_latest_frame_scheduler(self):
         for token in ("validateSparseSlots", "sparseSourceMatches", "slotToPicture"):

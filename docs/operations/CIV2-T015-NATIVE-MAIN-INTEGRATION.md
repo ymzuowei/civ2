@@ -276,3 +276,33 @@ The T025 Native feature branch is not merged wholesale. Its 325-commit divergenc
 3. For `mediaPack=3`, verify the extended sparse pack against its source AVIs, including null-slot behavior and Wonder/Anarchy/Launch/Winwin lifecycle.
 4. Separately exercise opaque render and state-only modes; confirm transparent HRLD frames continue to use Native rendering.
 5. Record browser evidence before proposing the combined branch for review against Native `main`.
+
+
+## T025 exceptional teardown hardening (2026-12-11)
+
+### Change record
+
+- Scope: `src/web/host.js` only for runtime behavior. The WASM module acquisition/instantiation, Asyncify setup, and game run loop are now inside one `try/finally` boundary.
+- On every exit from that boundary (normal game return, `ExitStatus`, rejected WASM promise/instantiation, or an unexpected `_start()`/resume error), the `finally` block stops host music, calls `councilTrial.dispose()`, and refreshes the Council stats snapshot.
+- `host_quit` and `host_council_close` remain clip-scoped and continue to call `closeCouncil()`. This intentionally preserves lazy provider reuse between clips; provider destruction occurs only at terminal `runGame` teardown.
+- The normal return value and the published T015 `host_modern_*` ABI, T025 `host_council_*` ABI, Native decoder/renderer, source selection, sparse frame mapping, media payloads, and HRLD/ZMSK behavior are unchanged.
+- `src/web/test/unit.mjs` adds source-contract assertions that the WASM/run region is guarded by `finally`, terminal disposal is present there, and clip close remains distinct from provider disposal. Existing `council_native_trial.mjs` tests continue to exercise lazy provider reuse, close/reopen across clips, in-flight load cancellation, and exactly-once provider disposal.
+
+### Regression impact matrix
+
+| Path | Expected behavior | Regression check |
+|---|---|---|
+| Normal game return / `ExitStatus` | Music stops; provider disposed once | Existing unit suite; browser normal-exit smoke |
+| WASM promise rejection / instantiate failure | Provider disposed despite startup failure | New teardown source contract; add runtime harness if host DOM setup is later isolated |
+| Unexpected `_start()` or Asyncify resume error | Error still propagates to `main.js` catch; provider disposed in finally | New teardown source contract; injected browser failure smoke |
+| `host_quit` / individual clip close | Active clip closes, provider remains available for next clip | Existing lazy-provider multi-clip tests |
+| Async lazy load in flight during close | Stale completion is ignored; terminal dispose releases provider | Existing in-flight cancellation/dispose tests |
+| Options restart via page navigation | Flush and navigation semantics unchanged; old page environment is reclaimed | Browser restart smoke; verify saved-game flush |
+| T015 independent media | Its existing explicit disposal path remains unchanged | Existing standalone-media tests plus browser T015 playback smoke |
+| Legacy Indeo and HRLD transparency | Native DIB/mask path remains authoritative | Existing Native source contracts plus separate HRLD manual test; no HRLD acceptance claimed |
+
+### Explicitly out of scope
+
+No changes to `src/platform/video.c`, `src/auto/sound.cpp`, Native headers/ABI, `council_native_trial.js`, `council_host_bridge.js`, `council_range_provider.js`, `council_local_pair.js`, `council_frame_provider.js`, `standalone_media.js`, `main.js`, build workflows, release pins, or protected local runner. No changes to T015/T025 media behavior or HRLD/ZMSK integration.
+
+Validation status: source-level regression assertions have been added but have not yet been executed in CI. This change does not constitute browser UAT or HRLD manual acceptance.

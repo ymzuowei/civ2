@@ -9,7 +9,7 @@ Base commit: `bb7a737a7b81f20883b00e838c37da6654bfadfc`
 
 This section supersedes earlier dated status snapshots below. Those snapshots are retained as history and are not current instructions or current branch state.
 
-- Current combined branch: `integration/CIV2-T015-T025-native-ready`, head `215ef89c8a821725dea7a35f2b70189cad41e356` (latest docs-only commit).
+- Current combined branch: `integration/CIV2-T015-T025-native-ready`, proposed through Draft PR #46 (use the PR page for the live head SHA; documentation-only audit updates may advance it independently of runtime code).
 - Draft PR #46: https://github.com/ymzuowei/civ2/pull/46. It targets Native `main` at base SHA `bb7a737a7b81f20883b00e838c37da6654bfadfc`; PR is open, Draft, and not merged.
 - PR scope currently contains the T015 independent-media path and the selected T025 Council Shadow/sparse-media dependency closure. The long T025 feature branch was not merged wholesale; unrelated throne-batch/HD work remains excluded.
 - T015's published three-argument `host_modern_frame(frame, rgba, bytes)` ABI is preserved. T025 uses its separate `host_council_*` bridge. HRLD/ZMSK mask-aware ABI work remains excluded and separately gated.

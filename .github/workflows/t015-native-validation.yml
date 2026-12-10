@@ -39,6 +39,37 @@ jobs:
         run: python3 tools/build_port.py module c
       - name: Assemble the Web site from the already-built module
         run: python3 tools/build_web.py --no-module
+      # Pin the exact Draft civ2-web overlay commit under qualification.
+      # This is a read-only public source checkout; it does not touch the protected runner or source lock.
+      - name: Checkout the branch-scoped civ2-web T015 overlays
+        uses: actions/checkout@v7
+        with:
+          repository: ymzuowei/civ2-web
+          ref: c7d209c0950fc262a6fa8a18f213f5f6d4187a4d
+          path: civ2-web-overlay
+          persist-credentials: false
+      - name: Apply T015 overlays to the assembled Native site
+        run: |
+          set -euo pipefail
+          for script in \\
+            patch_t015_sparse_clock.py \\
+            patch_t015_sparse_shadow_consumer.py \\
+            patch_t015_sparse_pair_validator.py \\
+            patch_t015_dual_clock_schema.py; do
+            python3 -B "civ2-web-overlay/scripts/$script" build/web
+          done
+      - name: Verify T015 overlay idempotency on the assembled site
+        run: |
+          set -euo pipefail
+          for script in \\
+            patch_t015_sparse_clock.py \\
+            patch_t015_sparse_shadow_consumer.py \\
+            patch_t015_sparse_pair_validator.py \\
+            patch_t015_dual_clock_schema.py; do
+            output="$(python3 -B "civ2-web-overlay/scripts/$script" build/web)"
+            printf '%s\\n' "$output"
+            [[ "$output" == *ALREADY_APPLIED* ]]
+          done
       - name: Verify the shipped T015 and T025 runtime modules
         run: |
           for f in council_local_pair.js council_frame_provider.js opening_native.js opening_trial.js standalone_media.js council_host_bridge.js council_native_trial.js council_range_provider.js; do

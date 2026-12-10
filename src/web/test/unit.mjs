@@ -57,6 +57,21 @@ assert.equal(skipBrowserOpening('?lang=zh-TW&intro=play&display=fit'), false);
 assert.equal(skipBrowserOpening('?intro=other'), true);
 const startupSource = readFileSync(new URL('../main.js', import.meta.url), 'utf8');
 assert.match(startupSource, /env\.CIV2_SKIP_OPENING = '1'/);
+// T015 bridge contract: page startup, async host imports and the Native ABI
+// must remain connected without importing the historical T025 Council bridge.
+assert.match(startupSource, /readIndependentDirectory/);
+assert.match(startupSource, /createIndependentPlayer/);
+assert.match(startupSource, /CIV2_T015_INDEPENDENT_MEDIA/);
+const hostBridgeSource = readFileSync(new URL('../host.js', import.meta.url), 'utf8');
+for (const name of ['host_modern_open', 'host_modern_close', 'host_modern_audio', 'host_modern_frame'])
+    assert.match(hostBridgeSource, new RegExp(name));
+const nativeHeader = readFileSync(new URL('../../host/host.h', import.meta.url), 'utf8');
+const nativeVideo = readFileSync(new URL('../../platform/video.c', import.meta.url), 'utf8');
+for (const name of ['host_modern_open', 'host_modern_close', 'host_modern_audio', 'host_modern_frame'])
+    assert.match(nativeHeader, new RegExp(name));
+assert.match(nativeVideo, /MODERN_FCC/);
+assert.match(nativeVideo, /host_modern_frame/);
+assert.match(nativeVideo, /draw_frame\(c, &fr, d, c->render_pixels\)/);
 
 // // the desktop's scale (host.h's examples)
 assert.equal(desktopScale(1920, 1080, 0), 1);

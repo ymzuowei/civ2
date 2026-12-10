@@ -1,3 +1,10 @@
+# CIV2-T015 Native main integration record
+
+Status: IN PROGRESS
+Target: `main`
+Integration branch: `integration/CIV2-T015-T025-native-ready` (current combined PR branch)
+Base commit: `bb7a737a7b81f20883b00e838c37da6654bfadfc`
+
 ## Current authoritative status (2026-12-11)
 
 This section supersedes earlier dated status snapshots below. Those snapshots are retained as history and are not current instructions or current branch state.
@@ -213,7 +220,7 @@ The first end-to-end T015 media path is now ported on the integration branch, wi
 - Extended source-contract tests to verify that the legacy renderer still receives a null-RGBA call and that T025 bridge symbols (`media_trial_owner`, `trial_extra_name`, `host_council_*`) do not leak into the Native T015 port.
 - Workflow run `48623458128` (run #17) correctly built the WASM C module but failed the Web test because its first T025-exclusion assertion rejected ordinary `COUNCIL*.AVI` allow-list literals and a comment. The assertion was narrowed to implementation symbols; no product code or validation behavior was weakened.
 - Workflow run `48623604133` (run #18) passed both Web unit tests and the WASM C build/artifact upload with the corrected guard.
-- Latest branch comparison at this update: 29 commits ahead / 0 behind Native main, 16 changed paths. Native main remains unchanged; no PR or merge.
+- At the time of this earlier hardening update, the branch was 29 commits ahead / 0 behind Native main with 16 changed paths. The combined Draft PR #46 was opened later; no merge has occurred.
 
 ### Required manual/browser acceptance before proposing a PR
 

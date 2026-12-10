@@ -28,7 +28,8 @@ try{
     // A native null slot stretches the preceding picture's duration; it must
     // not be collapsed into a dense AVC timestamp sequence.
     const [badDenseFile,badDensePin]=companion({...row,video:{...v,table:{...v.table,
-        samples:[{...v.table.samples[0],durationUs:66667},v.table.samples[1]]}}});
+        samples:[{...v.table.samples[0],durationUs:66667},
+            {...v.table.samples[1],ptsUs:66667,durationUs:133333}]}}});
     await assert.rejects(readIndependentDirectory(video,badDenseFile,badDensePin,
         {subtle:webcrypto.subtle}),/MODERN_DENSE_CLOCK/);
     const [file,pin]=companion(row);

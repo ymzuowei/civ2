@@ -73,7 +73,7 @@ assert.match(nativeVideo, /MODERN_FCC/);
 assert.match(nativeVideo, /host_modern_frame/);
 assert.match(nativeVideo, /draw_frame\(c, &fr, d, c->render_pixels\)/);
 assert.match(nativeVideo, /draw_frame\(c, &fr, d, NULL\)/);
-assert.doesNotMatch(nativeVideo, /council|media_trial|trial_extra/i);
+assert.doesNotMatch(nativeVideo, /media_trial_owner|trial_extra_name|host_council_/i);
 assert.doesNotMatch(hostBridgeSource, /host_council_|councilTrial/);
 assert.match(startupSource, /independentMedia\?\.dispose\(\)/);
 

@@ -70,7 +70,7 @@ Therefore the integration must explicitly establish a minimal dependency closure
 ## Branch hygiene and current head
 
 - Use only `integration/CIV2-T015-native-ready` as the canonical integration work branch. Earlier experimental branches (`integration/CIV2-T015-native`, `-audited`, `-current`, `-runtime`) are historical workspaces and must not be merged.
-- Latest recorded integration commit: `ab6af13001621f80bc41d2d47642d5c9072bbbf9` (status and branch-governance record correction).
+- Latest recorded integration commit: `a3b9c0ee89acf98a6116586a3ec6b3ca99f4b81f` (Native ABI and HRLD compatibility gate documented).
 - The branch has not been merged to `main`; no PR is open; no Native build, WASM build, browser playback test, or HRLD regression is claimed as passing.
 
 ## ABI integration design gate

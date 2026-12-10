@@ -19,6 +19,7 @@ This section supersedes earlier dated status snapshots below. Those snapshots ar
 - Run #38 artifact `t015-game-c`, ID `16455701421`, size 2,103,639 bytes, SHA-256 `c4f2e0d7b5ee976f196fe5974e7805cad22832e84f374d81f74190b0724c72b9`; it contains the generated Native C/WASM module source bundle (18 files), not a browser-deployable site ZIP. Expiry `2026-12-11T20:56:36Z`.
 - Remaining before merge: run the protected local-runner preflight against the exact generated build inputs/artifact; run browser UAT for Council 0/1/2, extended sparse media, render/state-only modes and default startup; exercise exceptional teardown dynamically; complete separate HRLD envoy transparency manual acceptance.
 - CI/source contracts are not browser UAT or proof of runtime resource release. PR #46 must remain Draft until all manual gates are recorded and the Owner explicitly approves merging.
+- Protected local-runner limitation: `serve_hosted_local.py` sets `NATIVE_PIN` from `SOURCE_LOCK["native"]["commit"]` and rejects an environment override that differs. Therefore the unchanged official runner cannot validate this unmerged PR SHA before the Web source lock is deliberately advanced. Do not edit the protected runner or source lock to bypass this. Pre-merge validation needs a separate branch-scoped, non-protected contract/preflight path plus browser UAT; official runner acceptance follows only when the exact Native SHA is admitted through the normal source-lock process.
 
 ## Decision
 

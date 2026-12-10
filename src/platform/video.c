@@ -393,6 +393,37 @@ HRESULT WINAPI AVIStreamRead(PAVISTREAM ps, LONG start, LONG n, LPVOID buf, LONG
     if (samples) *samples = 0;
     if (!s)
         return AVIERR_NODATA;
+#ifdef __wasm__
+    if (r->file->modern) {
+        uint64_t from64, requested;
+        DWORD from, want;
+        if (r->file != modern_owner || start < 0) return AVIERR_NODATA;
+        if (r->index == 0) {
+            if (start >= s->n) return AVIERR_NODATA;
+            if (buf) {
+                if (cb < 4) return AVIERR_BUFFERTOOSMALL;
+                modern_put32(buf, (DWORD)start);
+            }
+            if (bytes) *bytes = 4;
+            if (samples) *samples = 1;
+            return AVIERR_OK;
+        }
+        ss = sample_size(s);
+        from64 = (uint64_t)(uint32_t)start * ss;
+        if (!ss || from64 >= s->bytes) return AVIERR_NODATA;
+        from = (DWORD)from64;
+        requested = (uint64_t)(n > 0 ? n : 1) * ss;
+        want = requested > s->bytes - from ? s->bytes - from : (DWORD)requested;
+        if (buf) {
+            if (cb < (LONG)ss) return AVIERR_BUFFERTOOSMALL;
+            if (want > (DWORD)cb) want = (DWORD)cb / ss * ss;
+            if (host_modern_audio(from, buf, want) != 1) return AVIERR_NODATA;
+        }
+        if (bytes) *bytes = (LONG)want;
+        if (samples) *samples = (LONG)(want / ss);
+        return AVIERR_OK;
+    }
+#endif
     if ((ss = sample_size(s)) != 0) {
         /* samples start .. start + n - 1, as many as fit in cb bytes */
         DWORD from = (DWORD)start * ss, want, got = 0, pos = 0;

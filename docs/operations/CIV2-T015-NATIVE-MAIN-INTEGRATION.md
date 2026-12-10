@@ -1,9 +1,16 @@
-# CIV2-T015 Native main integration record
+## Current authoritative status (2026-12-11)
 
-Status: IN PROGRESS
-Target: `main`
-Integration branch: `integration/CIV2-T015-native-ready` (canonical working branch)
-Base commit: `bb7a737a7b81f20883b00e838c37da6654bfadfc`
+This section supersedes earlier dated status snapshots below. Those snapshots are retained as history and are not current instructions or current branch state.
+
+- Current combined branch: `integration/CIV2-T015-T025-native-ready`, head `5a9cf4d9a098c0b0341eb51ebf478d8b83457c0a`.
+- Draft PR #46: https://github.com/ymzuowei/civ2/pull/46. It targets Native `main` at base SHA `bb7a737a7b81f20883b00e838c37da6654bfadfc`; PR is open, Draft, and not merged.
+- PR scope currently contains the T015 independent-media path and the selected T025 Council Shadow/sparse-media dependency closure. The long T025 feature branch was not merged wholesale; unrelated throne-batch/HD work remains excluded.
+- T015's published three-argument `host_modern_frame(frame, rgba, bytes)` ABI is preserved. T025 uses its separate `host_council_*` bridge. HRLD/ZMSK mask-aware ABI work remains excluded and separately gated.
+- Teardown hardening at head `5a9cf4d` changed only `src/web/host.js`, `src/web/test/unit.mjs`, and this document relative to pre-hardening head `d0937047eef944447930bfb0aaeb1a81b3bdabf8`; all other T015/T025 source files were unchanged by that hardening.
+- CI run #35 (`48644101237`) passed Web unit tests, focused T025 contracts, shared WASM build, full site assembly, shipped runtime-module checks, and artifact upload.
+- Artifact `t015-game-c`, ID `16455025961`, size 2,103,639 bytes, SHA-256 `b45fbd85e93440f82f37736354feb3013c481590904707e75e1f7136b06dba54`; expiry `2026-12-11T20:49:14Z`.
+- Remaining before merge: verify the exact artifact with the protected local-runner preflight; run browser UAT for Council 0/1/2, extended sparse media, render/state-only modes and default startup; exercise exceptional teardown dynamically; complete separate HRLD envoy transparency manual acceptance.
+- CI/source contracts are not browser UAT or proof of runtime resource release. PR #46 must remain Draft until all manual gates are recorded and the Owner explicitly approves merging.
 
 ## Decision
 
@@ -43,7 +50,7 @@ Therefore the integration must explicitly establish a minimal dependency closure
 7. Record exact source SHA, integration SHA, CI run IDs, artifact hashes and manual acceptance separately.
 8. Do not merge to `main` until the PR is reviewed and all required checks pass.
 
-## Current state (2026-12-11)
+## Initial staged state (historical snapshot before Native-main implementation)
 
 - Audit record is present in this branch; canonical branch is `integration/CIV2-T015-native-ready`, based directly on Native `main` at `bb7a737a7b81f20883b00e838c37da6654bfadfc`.
 - Runtime slice is present on the canonical branch: frame/range providers, local/hosted pack reader, Opening verifier/lifecycle, standalone media reader, and focused fixtures.
@@ -51,9 +58,9 @@ Therefore the integration must explicitly establish a minimal dependency closure
 - Sparse-slot clock semantics from PR #43 are present in `standalone_media.js`; the fixture covers `[0, null, 1]` and rejects dense one-tick timing. CI validation is still outstanding.
 - Native `host.h` and `video.c` remain unintegrated; `host.js` and `main.js` also do not yet bind `host_modern_open/frame/audio/close` or select the independent-media player. The historical Native patch also includes T025 Council bridge calls; those modules/ABI are absent from this branch and must be either added as a minimal dependency closure or cleanly separated from the T015 media ABI.
 - The general `src/web/test/unit.mjs` runner was restored to Native `main`'s 376-line baseline plus only three T015 test imports. This removes 542 lines of unrelated feature tests that imported modules absent from the integration branch. The runner change is committed; tests have not yet been executed.
-- Native `main` remains unchanged. No PR has been opened or merged.
+- At this earlier staging snapshot, Native `main` was unchanged and no PR had yet been opened; this was superseded by the combined Draft PR #46 recorded above.
 
-## Acceptance checklist
+## Initial acceptance checklist (historical snapshot; superseded by current authoritative status above)
 
 - [x] Dependency closure reviewed; missing T025 Council bridge prerequisite identified.
 - [ ] Native host/media ABI integrated.
@@ -67,11 +74,11 @@ Therefore the integration must explicitly establish a minimal dependency closure
 - [ ] PR to Native main reviewed and merged.
 - [ ] T027 baseline refreshed to the resulting Native main SHA.
 
-## Branch hygiene and current head
+## Earlier branch hygiene snapshot (superseded by current authoritative status above)
 
 - Use only `integration/CIV2-T015-native-ready` as the canonical integration work branch. Earlier experimental branches (`integration/CIV2-T015-native`, `-audited`, `-current`, `-runtime`) are historical workspaces and must not be merged.
 - Latest recorded integration commit: `a3b9c0ee89acf98a6116586a3ec6b3ca99f4b81f` (Native ABI and HRLD compatibility gate documented).
-- The branch has not been merged to `main`; no PR is open; no Native build, WASM build, browser playback test, or HRLD regression is claimed as passing.
+- At this earlier branch snapshot, no PR was open and no build/UAT pass was claimed. Later implementation and CI evidence are recorded in the sections below and in the current authoritative status above.
 
 ## ABI integration design gate
 
@@ -163,11 +170,11 @@ The historical modern AVI adapter also relies on a single active modern owner. I
 - Corrected the fixture in commit `c6e594046a92721cd108f6ca7101ea2ba130ee55`: the second sample PTS/duration now move together, preserving a valid contiguous sample table while still violating the sparse native-slot clock. This is a fixture correction, not a validator relaxation.
 - The corrected commit has not yet been rerun by CI at the time of this record. No Web test pass is claimed.
 
-### Superseding branch status (2026-12-11)
+### Intermediate branch status before scoped implementation (historical snapshot)
 
 - Canonical integration branch comparison: 13 commits ahead / 0 behind Native main; 12 changed paths before the fixture correction.
 - The branch still contains staged Web modules and the validation workflow only. Native ABI, `video.c` renderer/codec changes, and `host.js`/`main.js` runtime wiring are not implemented.
-- No PR has been opened; Native main remains unchanged. The HRLD mask-aware Candidate ABI remains a separate T027 follow-up.
+- At this intermediate snapshot no PR had yet been opened. This was superseded by the combined Draft PR #46; Native `main` remains unmerged. The HRLD mask-aware Candidate ABI remains a separate T027 follow-up.
 
 
 ## Native-main scoped implementation update (2026-12-11)
@@ -197,7 +204,7 @@ The first end-to-end T015 media path is now ported on the integration branch, wi
 - Workflow run `48622512579` (run #13) passed both jobs after the initial Native codec bridge: Web unit tests and the WASM C module build/artifact upload.
 - Workflow run `48622792587` (run #14) passed both jobs after adding source-contract assertions for all four imports and the page-to-host-to-Native bridge.
 - The tests establish source wiring and successful WASM compilation. They do **not** establish browser playback, original game AVI call-order compatibility, audio synchronization, or user manual acceptance. Those remain explicit next validation gates.
-- Latest branch comparison: 25 commits ahead / 0 behind Native main, 16 changed paths. Native main remains unchanged; no PR has been opened and no merge has occurred.
+- At this earlier implementation snapshot the branch comparison was 25 commits ahead / 0 behind Native main, with 16 changed paths. Later T025 integration and PR #46 are recorded below.
 
 
 ## Follow-up hardening and manual acceptance gate (2026-12-11)
@@ -229,7 +236,7 @@ The protected `ymzuowei/civ2-web/scripts/serve_hosted_local.py` was inspected re
 - The runner's `validate_native_build` also requires a `council_native_trial.js` file in the assembled site. That module is intentionally absent from this T015-only Native branch and from Native main; it belongs to the separate T025 Council trial path. We did not add a dummy file or import T025 code merely to satisfy the runner.
 - Therefore, the protected runner can only be used with an assembled TrustedBuild/site that already supplies its required shared T025 web asset, or after a separately approved runner-contract change. Do not treat a plain T015-only `build/web` directory as runner-compatible without checking this preflight.
 - Workflow run `48624069773` (run #20) passed both jobs after aligning the `localStandalone` marker. Run `48624274626` (run #21) passed both jobs after adding the marker assertion to Web unit tests.
-- Latest branch comparison: 32 commits ahead / 0 behind Native main, 16 changed paths. Native main is still untouched; no PR or merge.
+- At the time of this read-only runner audit, the branch comparison was 32 commits ahead / 0 behind Native main, with 16 changed paths. The combined Draft PR #46 was opened later; no merge has occurred.
 
 The next acceptance step is not another source refactor: assemble the exact pinned local site in a runner-compatible TrustedBuild, verify the preflight, then execute the browser matrix above. If no such TrustedBuild is available, pause before changing the protected runner or adding T025 compatibility code.
 
@@ -242,7 +249,7 @@ The T025 Native feature branch is not merged wholesale. Its 325-commit divergenc
 
 - Branch: `integration/CIV2-T015-T025-native-ready`
 - Base: the validated T015 integration branch `integration/CIV2-T015-native-ready` at `386f7eef6d0f089f9348d08a138314aec39fcbec`.
-- Native `main` remains unchanged. No PR has been opened and no merge has been performed.
+- At the time this tranche entry was first recorded, no PR had yet been opened. The current combined branch is now proposed through Draft PR #46; it remains unmerged.
 - T015's published three-argument `host_modern_frame(frame, rgba, bytes)` ABI remains intact. T025 adds a separate `host_council_*` ABI; neither bridge replaces the other.
 
 ### T025 behavior included
@@ -305,4 +312,4 @@ The T025 Native feature branch is not merged wholesale. Its 325-commit divergenc
 
 No changes to `src/platform/video.c`, `src/auto/sound.cpp`, Native headers/ABI, `council_native_trial.js`, `council_host_bridge.js`, `council_range_provider.js`, `council_local_pair.js`, `council_frame_provider.js`, `standalone_media.js`, `main.js`, build workflows, release pins, or protected local runner. No changes to T015/T025 media behavior or HRLD/ZMSK integration.
 
-Validation status: source-level regression assertions have been added but have not yet been executed in CI. This change does not constitute browser UAT or HRLD manual acceptance.
+Validation status: the teardown source-contract assertions passed in CI run #35 (`48644101237`), together with Web unit tests, focused T025 contracts, WASM build, site assembly and shipped-module checks. This is source/compile/build evidence only; it does not constitute browser UAT, dynamic exceptional-cleanup proof, or HRLD manual acceptance.

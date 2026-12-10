@@ -232,3 +232,47 @@ The protected `ymzuowei/civ2-web/scripts/serve_hosted_local.py` was inspected re
 - Latest branch comparison: 32 commits ahead / 0 behind Native main, 16 changed paths. Native main is still untouched; no PR or merge.
 
 The next acceptance step is not another source refactor: assemble the exact pinned local site in a runner-compatible TrustedBuild, verify the preflight, then execute the browser matrix above. If no such TrustedBuild is available, pause before changing the protected runner or adding T025 compatibility code.
+
+
+## T025 Council Shadow integration tranche (2026-12-11)
+
+The T025 Native feature branch is not merged wholesale. Its 325-commit divergence contains unrelated work (including throne-batch/HD rendering changes); this integration extracts only the Council Shadow, sparse media mapping, decoder state-only, and required build/test paths.
+
+### Combined branch
+
+- Branch: `integration/CIV2-T015-T025-native-ready`
+- Base: the validated T015 integration branch `integration/CIV2-T015-native-ready` at `386f7eef6d0f089f9348d08a138314aec39fcbec`.
+- Native `main` remains unchanged. No PR has been opened and no merge has been performed.
+- T015's published three-argument `host_modern_frame(frame, rgba, bytes)` ABI remains intact. T025 adds a separate `host_council_*` ABI; neither bridge replaces the other.
+
+### T025 behavior included
+
+- Explicit localhost-only `councilShadow=1` selection. Ordinary startup and browser test sessions do not enable the trial.
+- Council source bytes are selected from the local game files and verified against the chosen local media pair before Native opens the Shadow owner.
+- Native legacy DIB decode remains first and authoritative. The browser scheduler is called only after a successful visible opaque legacy decode; it is non-blocking.
+- The Council Shadow scheduler uses the verified Native slot map and dense picture table, bounded latest-frame scheduling, bounded GOP decoding, and explicit disposal.
+- `mediaPack=3` enables the extended local pair (Wonder/Anarchy/Launch/Winwin) only when explicitly selected; those selected source clips are routed away from the T015 modern adapter so the T025 source identity can be checked.
+- Optional `councilRender=1` can replace only an exact opaque frame. Frames carrying the original Indeo transparency mask remain on the Native DIB path. `councilStateOnly=1` is separately gated and only elides output after successful reference-state decoding and strict opaque/inter-frame checks.
+- The Web build page list now includes the T015 and T025 runtime modules; source-only presence is not treated as sufficient.
+
+### Deliberately excluded
+
+- The unrelated throne-batch/HD graphics changes and other feature-branch work.
+- Any HRLD/ZMSK alpha or transparency ABI change. T025's opaque-only render guard does not complete the separate HRLD acceptance work.
+- Any change to frozen media payloads, V3/V4 identities, Worker/R2 configuration, release pins, or deployment behavior.
+- Any change to the protected Web local runner.
+
+### Validation recorded
+
+- Native validation run `48637897277` (run 23): Web unit and WASM C build passed.
+- Native validation run `48638332014` (run 24): Web unit and WASM C build passed.
+- Focused Python contract tests cover callback ordering, both ABIs, local-only startup, sparse scheduling/resource bounds, opacity preservation, state-only decode ordering, and build module inclusion.
+- These checks establish source/build integration only. They do not replace browser UAT with the exact local source AVI and selected `.civ2media` pack.
+
+### Remaining acceptance
+
+1. Build the combined Native site and confirm the protected local runner preflight sees `council_native_trial.js` and all imported modules.
+2. With the full local game source available, verify Council 0/1/2 Shadow scheduling and clean close; verify default startup without query flags remains unchanged.
+3. For `mediaPack=3`, verify the extended sparse pack against its source AVIs, including null-slot behavior and Wonder/Anarchy/Launch/Winwin lifecycle.
+4. Separately exercise opaque render and state-only modes; confirm transparent HRLD frames continue to use Native rendering.
+5. Record browser evidence before proposing the combined branch for review against Native `main`.

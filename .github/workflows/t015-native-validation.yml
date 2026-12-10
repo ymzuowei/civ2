@@ -37,6 +37,13 @@ jobs:
         run: python3 tests/civ2_t025_native_integration_test.py
       - name: Build the shared WebAssembly C module once
         run: python3 tools/build_port.py module c
+      - name: Assemble the Web site from the already-built module
+        run: python3 tools/build_web.py --no-module
+      - name: Verify the shipped T015 and T025 runtime modules
+        run: |
+          for f in council_local_pair.js council_frame_provider.js opening_native.js opening_trial.js standalone_media.js council_host_bridge.js council_native_trial.js council_range_provider.js; do
+            test -s "build/web/$f"
+          done
       - name: Retain the compiled module for this run
         uses: actions/upload-artifact@v7
         with:

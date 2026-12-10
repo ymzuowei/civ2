@@ -57,8 +57,8 @@ assert.equal(skipBrowserOpening('?lang=zh-TW&intro=play&display=fit'), false);
 assert.equal(skipBrowserOpening('?intro=other'), true);
 const startupSource = readFileSync(new URL('../main.js', import.meta.url), 'utf8');
 assert.match(startupSource, /env\.CIV2_SKIP_OPENING = '1'/);
-// T015 bridge contract: page startup, async host imports and the Native ABI
-// must remain connected without importing the historical T025 Council bridge.
+// T015 independent media and T025 Council Shadow are separate opt-in paths.
+// Both host ABIs must coexist; neither may replace the other's lifecycle.
 assert.match(startupSource, /readIndependentDirectory/);
 assert.match(startupSource, /createIndependentPlayer/);
 assert.match(startupSource, /CIV2_T015_INDEPENDENT_MEDIA/);
@@ -74,8 +74,15 @@ assert.match(nativeVideo, /MODERN_FCC/);
 assert.match(nativeVideo, /host_modern_frame/);
 assert.match(nativeVideo, /draw_frame\(c, &fr, d, c->render_pixels\)/);
 assert.match(nativeVideo, /draw_frame\(c, &fr, d, NULL\)/);
-assert.doesNotMatch(nativeVideo, /media_trial_owner|trial_extra_name|host_council_/i);
-assert.doesNotMatch(hostBridgeSource, /host_council_|councilTrial/);
+for (const name of ['host_council_open', 'host_council_frame', 'host_council_close', 'host_council_take'])
+    assert.match(nativeHeader, new RegExp(name));
+for (const name of ['host_council_open', 'host_council_frame', 'host_council_close', 'host_council_take']) {
+    assert.match(nativeVideo, new RegExp(name));
+    assert.match(hostBridgeSource, new RegExp(name));
+}
+assert.match(startupSource, /councilShadow/);
+assert.match(startupSource, /chooseLocalCouncilShadow/);
+assert.match(hostBridgeSource, /createCouncilNativeTrial/);
 assert.match(startupSource, /independentMedia\?\.dispose\(\)/);
 
 // // the desktop's scale (host.h's examples)
@@ -398,3 +405,5 @@ console.log('src/web unit tests passed');
 await import('./opening_native.mjs');
 await import('./council_local_pair.mjs');
 await import('./standalone_media.mjs');
+await import('./council_host_bridge.mjs');
+await import('./council_native_trial.mjs');

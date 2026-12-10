@@ -121,6 +121,11 @@ int HOST_API(host_modern_open)(const char *id, uint32_t *info);
 void HOST_API(host_modern_close)(void);
 int HOST_API(host_modern_audio)(uint32_t offset, void *dst, uint32_t bytes);
 int HOST_API(host_modern_frame)(uint32_t frame, void *rgba, uint32_t bytes);
+/* T025 explicit Council Shadow bridge; 0 keeps the legacy DIB authoritative. */
+int HOST_API(host_council_open)(const void *source, uint32_t size);
+int HOST_API(host_council_frame)(uint32_t frame, uint32_t last, uint32_t width, uint32_t height);
+void HOST_API(host_council_close)(void);
+int HOST_API(host_council_take)(uint32_t frame, uint32_t width, uint32_t height, void *rgba, uint32_t bytes);
 #endif
 /* (port_main.c: the program's arguments, for host_restart; not an import) */
 void host_save_args(int argc, char **argv);

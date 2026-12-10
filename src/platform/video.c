@@ -79,6 +79,7 @@ typedef struct {
 /* One independent browser-backed clip may own the Win32 AVI adapter at a
  * time. Its lifetime ends at AVIFileRelease, including partial failures. */
 static AviFile *modern_owner;
+static int selected_council_name(const char *base);
 #define MODERN_FCC FCC('C','2','M','4')
 
 static void modern_put32(unsigned char *p, DWORD n)
@@ -591,8 +592,8 @@ typedef struct {
     int modern;
     unsigned char *render_pixels;
     size_t render_capacity;
-    unsigned long council_output_elided, council_early_take_full, council_early_take_no_picture;
 #endif
+    unsigned long council_output_elided, council_early_take_full, council_early_take_no_picture;
     RGBQUAD pal[256];
     unsigned char lut[32768];   /* RGB 5:5:5 -> palette index */
     int lut_ok;
@@ -1241,9 +1242,11 @@ LRESULT WINAPI ICClose(HIC h)
 { API_TRACE();
     Codec *c = obj_get((Handle)(uintptr_t)h, OBJ_CODEC);
     if (c) {
+#ifdef __wasm__
         if (c->council_output_elided || c->council_early_take_full || c->council_early_take_no_picture)
             plat_log("council-state-only elided=%lu full=%lu no_picture=%lu\n",
                      c->council_output_elided, c->council_early_take_full, c->council_early_take_no_picture);
+#endif
         iv41_close(c->dec);
 #ifdef __wasm__
         free(c->render_pixels);

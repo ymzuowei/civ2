@@ -26,6 +26,8 @@ jobs:
           node-version: 22
       - name: Run browser-independent Web unit tests
         run: node src/web/test/unit.mjs
+      - name: Run host exceptional-teardown runtime test
+        run: node src/web/test/host_teardown.mjs
 
   wasm-c:
     runs-on: ubuntu-24.04

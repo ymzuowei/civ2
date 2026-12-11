@@ -4,6 +4,7 @@
 // DevTools protocol (no other dependency).
 
 import {createServer} from 'node:http';
+import {createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
 import {readFileSync, writeFileSync, readdirSync, statSync, existsSync, createReadStream} from 'node:fs';
 import {join, relative, extname, dirname} from 'node:path';
@@ -60,6 +61,14 @@ export function zipFolder(dir, out) {
     return n;
 }
 
+async function sha256File(path) {
+    return new Promise((resolve, reject) => {
+        const hash = createHash('sha256');
+        createReadStream(path).on('data', chunk => hash.update(chunk))
+            .on('error', reject).on('end', () => resolve(hash.digest('hex')));
+    });
+}
+
 // ---- the site ----
 
 const TYPES = {'.html': 'text/html', '.js': 'text/javascript', '.wasm': 'application/wasm', '.gz': 'application/gzip'};
@@ -69,6 +78,46 @@ export function serve(opts = {}) {
     const server = createServer((req, res) => {
         const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
         const art = opts.hd ? opts.hd() : null;
+        const media = path === '/__civ2_local_media/v3' ? opts.media?.v3 :
+            path === '/__civ2_local_media/v4-audio' ? opts.media?.v4 : null;
+        if (media) {
+            if (req.headers['x-civ2-local-media'] !== '1' || !existsSync(media.path)) {
+                res.writeHead(404).end();
+                return;
+            }
+            const size = statSync(media.path).size;
+            const headers = {'Content-Type':'application/octet-stream','Accept-Ranges':'bytes',
+                'X-Civ2-Media-Schema':String(media.schema),'X-Civ2-Media-SHA256':media.sha};
+            if (req.method === 'HEAD') {
+                res.writeHead(200,{...headers,'Content-Length':size}).end();
+                return;
+            }
+            const match = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range || '');
+            if (req.method !== 'GET' || !match) {
+                if (opts.mediaStats && req.method === 'GET' && !match)
+                    opts.mediaStats.fullGetRejected++;
+                res.writeHead(416,{'Content-Range':`bytes */${size}`}).end();
+                return;
+            }
+            const start = Number(match[1]), end = Number(match[2]);
+            if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 ||
+                end < start || end >= size || end-start+1 > 8*1024*1024) {
+                res.writeHead(416,{'Content-Range':`bytes */${size}`}).end();
+                return;
+            }
+            const length = end-start+1;
+            if (opts.mediaStats) {
+                opts.mediaStats.requests++;
+                opts.mediaStats.bytes += length;
+            }
+            res.writeHead(206,{...headers,'Content-Length':length,'Content-Range':`bytes ${start}-${end}/${size}`});
+            createReadStream(media.path,{start,end}).pipe(res);
+            return;
+        }
+        if (path.startsWith('/__civ2_local_media/')) {
+            res.writeHead(404).end();
+            return;
+        }
         if (path.startsWith('/hd/')) {
             if (!art || !['/hd/pack.json', '/hd/atlas-hd.pack'].includes(path)) {
                 res.writeHead(404).end();
@@ -91,15 +140,30 @@ export function serve(opts = {}) {
         res.writeHead(200, {'Content-Type': TYPES[extname(p)] || 'application/octet-stream'});
         res.end(readFileSync(p));
     });
-    return new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server)));
+    const ready = opts.media ? Promise.all([
+        sha256File(opts.media.v3.path), sha256File(opts.media.v4.path)
+    ]).then(([v3,v4]) => {
+        if (v3 !== opts.media.v3.sha || v4 !== opts.media.v4.sha)
+            throw new Error('T015 local media SHA-256 pin mismatch');
+    }) : Promise.resolve();
+    return ready.then(() => new Promise((resolve, reject) => {
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', () => resolve(server));
+    }));
 }
 
 // ---- the browser, over the DevTools protocol ----
 
 export async function browser(profile, size = [1280, 800]) {
-    const proc = spawn(CHROME, ['--headless', '--no-sandbox', '--disable-gpu', '--remote-debugging-port=0',
-                                '--user-data-dir=' + profile, '--window-size=' + size.join(','), '--autoplay-policy=no-user-gesture-required',
-                                'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
+    // Keep deterministic CI headless by default. An owner may opt into a real
+    // desktop window for visual UAT on an interactive Windows session.
+    const headful = process.env.CIV2_T015_HEADFUL === '1';
+    const flags = ['--no-sandbox', '--remote-debugging-port=0',
+                   '--user-data-dir=' + profile, '--window-size=' + size.join(','),
+                   '--autoplay-policy=no-user-gesture-required'];
+    if (!headful)
+        flags.unshift('--headless', '--disable-gpu');
+    const proc = spawn(CHROME, [...flags, 'about:blank'], {stdio: ['ignore', 'ignore', 'pipe']});
     const port = await new Promise((resolve, reject) => {
         let err = '';
         proc.stderr.on('data', (d) => {

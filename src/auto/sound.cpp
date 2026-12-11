@@ -2,6 +2,16 @@
  * (tools/gen_c.py, now edited directly), in address order. */
 #include "auto_common.h"
 
+/* The opt-in AVI clock trace calls src/platform/util.c's C logger.
+ * Game sources compile as C++; keep the declaration's C linkage so the
+ * WASM link resolves the platform function without name mangling. */
+EXTERN_C void plat_log(const char *fmt, ...);
+#ifdef __wasm__
+EXTERN_C void plat_council_shadow_frame(PAVISTREAM stream, uint32_t frame, uint32_t last, int w, int h);
+EXTERN_C void plat_council_render_begin(PAVISTREAM stream, uint32_t frame, int eligible);
+EXTERN_C void plat_council_render_end(void);
+#endif
+
 /* 00419c8b auto */
 void __cdecl snd_menu_end(void)
 
@@ -2704,7 +2714,11 @@ void __cdecl avi_seek_frame(AviPlayer *player,uint frame_index,int redraw)
 {
   i32 key_frame;
   uint target_frame;
-  
+  int council_frames_prerolled = 0;
+  DWORD council_seek_started = 0;
+  if (getenv("CIV2_LOG_COUNCIL"))
+    council_seek_started = timeGetTime();
+
   if ((player != 0) && (avi_play.file_loaded != 0)) {
     if (avi_play.playing != 0) {
       avi_play_pause(player);
@@ -2720,8 +2734,13 @@ void __cdecl avi_seek_frame(AviPlayer *player,uint frame_index,int redraw)
       }
       if (target_frame <= (uint)player->cur_frame) break;
       avi_decode_frame(player,0x80000000);
+      if (council_seek_started) council_frames_prerolled++;
     }
     avi_decode_frame(player,0);
+    if (council_seek_started)
+      plat_log("council-trace stage=avi-seek target=%lu key=%ld preroll=%d decode_ms=%lu\n",
+               (unsigned long)frame_index, (long)key_frame, council_frames_prerolled,
+               (unsigned long)(timeGetTime() - council_seek_started));
     if (redraw != 0) {
       avi_update_frame(player);
     }
@@ -2755,6 +2774,10 @@ int __cdecl avi_decode_frame(AviPlayer *player,int decode_flags)
                             avi_play.frame_buffer_size,&bytes_read,0);
     if (result == 0) {
       player->src_format.size_image = bytes_read;
+#ifdef __wasm__
+      plat_council_render_begin(avi_play.video_stream[0], player->cur_frame,
+          decode_flags == 0 && player->transparent == 0);
+#endif
       if (player->double_size == 0) {
         y_dst = 0;
         x_dst = 0;
@@ -2777,10 +2800,21 @@ int __cdecl avi_decode_frame(AviPlayer *player,int decode_flags)
         player->dst_format.height = player->dst_format.height >> 1;
         player->dst_format.width = player->dst_format.width >> 1;
       }
+#ifdef __wasm__
+      plat_council_render_end();
+#endif
       if ((result != 0) && (result != 1)) {
         wsprintfA(message,str_icdecompressex_returned_ld,result);
         MessageBoxA((HWND)0x0,message,str_get_frame,0);
       }
+#ifdef __wasm__
+      /* Shadow only: retain legacy decoder and visible result. */
+      if (result == 0 && decode_flags == 0 && player->transparent == 0 &&
+          getenv("CIV2_T025_COUNCIL_SHADOW")) {
+        plat_council_shadow_frame(avi_play.video_stream[0],player->cur_frame,
+            player->end_frame,avi_play.frame_width,avi_play.frame_height);
+      }
+#endif
       if ((player->cue_frame != 0) &&
          (player->cue_frame == player->cur_frame)) {
         player->cue_frame = 0;
@@ -2855,6 +2889,20 @@ void __cdecl avi_update_frame(AviPlayer *player)
   if (avi_play.file_loaded == 0) {
     return;
   }
+  /* CIV2-B006: opt-in, rate-limited trace for the original opening and
+     other AVI players. Compare the playback clock/frame counter against
+     platform/video.c's "video: read frame" and "video: frame" logs to tell
+     clock stalls from codec or presentation failures. Never log media bytes. */
+  if (getenv("CIV2_LOG_VIDEO")) {
+    static DWORD last_video_trace_ms = 0;
+    DWORD video_trace_now = timeGetTime();
+    if (last_video_trace_ms == 0 || video_trace_now - last_video_trace_ms >= 1000) {
+      last_video_trace_ms = video_trace_now;
+      plat_log("video: clock playing=%d audio=%d paused=%d frame=%lu tick=%lu\n",
+          (int)avi_play.playing, (int)player->has_audio, (int)player->paused,
+          (unsigned long)player->cur_frame, (unsigned long)video_trace_now);
+    }
+  }
   if (avi_play.playing != 0) {
     if (player->has_audio == 0) {
       now = timeGetTime();
@@ -2878,6 +2926,10 @@ void __cdecl avi_update_frame(AviPlayer *player)
       sample = player->audio.is_playing();
       if (sample == 0) {
         if (player->loop == 0) {
+          if (getenv("CIV2_LOG_COUNCIL"))
+            plat_log("council-trace stage=audio-ended frame=%lu start=%lu end=%lu ms=%lu\n",
+                     (unsigned long)player->cur_frame, (unsigned long)player->start_frame,
+                     (unsigned long)player->end_frame, (unsigned long)timeGetTime());
           avi_play_pause(player);
           player->call_end_callback();
           return;

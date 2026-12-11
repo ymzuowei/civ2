@@ -3,7 +3,7 @@ import {MemFS, ExitStatus} from '../wasi.js';
 import {runGame} from '../host.js';
 
 // Exercise runGame's real terminal finally block across startup rejection,
-// an unexpected _start exception, and the WASI-style ExitStatus exit.
+// _start failure, Asyncify wait rejection, and the WASI-style ExitStatus exit.
 const listeners = () => ({addEventListener() {}});
 const oldWindow = globalThis.window;
 const oldDocument = globalThis.document;
@@ -35,7 +35,7 @@ globalThis.document = {
     ...listeners(),
     hidden: false,
 };
-// The test never unwinds Asyncify; a no-op channel avoids Node event-loop handles.
+// The test controls Asyncify directly; a no-op channel avoids Node event-loop handles.
 globalThis.MessageChannel = TestMessageChannel;
 
 function providerFixture() {
@@ -50,7 +50,7 @@ function providerFixture() {
     };
 }
 
-function options(provider, stats, wasm) {
+function options(provider, stats, wasm, extra = {}) {
     return {
         canvas,
         fs: new MemFS(),
@@ -59,18 +59,27 @@ function options(provider, stats, wasm) {
         wasm,
         councilClip: provider,
         stats,
+        ...extra,
     };
 }
 
 function fakeWasm(start) {
     const memory = new WebAssembly.Memory({initial: 1});
+    let asyncState = 0;
     const exports = {
         memory,
         malloc: () => 1024,
-        asyncify_get_state: () => 0,
-        _start: start,
+        asyncify_get_state: () => asyncState,
+        asyncify_start_unwind: () => { asyncState = 1; },
+        asyncify_stop_unwind: () => { asyncState = 0; },
+        asyncify_start_rewind: () => { asyncState = 2; },
+        asyncify_stop_rewind: () => { asyncState = 0; },
+        _start: null,
     };
-    WebAssembly.instantiate = async () => ({instance: {exports}});
+    WebAssembly.instantiate = async (_input, imports) => {
+        exports._start = () => start(imports);
+        return {instance: {exports}};
+    };
     return {};
 }
 
@@ -103,6 +112,19 @@ try {
         await assertReleased(fixture, stats, '_start exception');
     }
 
+    // A rejected Promise from a real blocking import rejects while runGame is
+    // awaiting the Asyncify unwind; the terminal finally must still run.
+    {
+        const fixture = providerFixture();
+        const stats = {};
+        const failure = new Error('synthetic Asyncify wait rejection');
+        const wasm = fakeWasm((imports) => { imports.host.host_restart(1); });
+        await assert.rejects(runGame(options(fixture.provider, stats, Promise.resolve(wasm), {
+            restart: () => Promise.reject(failure),
+        })), error => error === failure);
+        await assertReleased(fixture, stats, 'Asyncify wait rejection');
+    }
+
     // ExitStatus is the expected WASI termination path and resolves to its code.
     {
         const fixture = providerFixture();
@@ -122,4 +144,4 @@ try {
     else globalThis.MessageChannel = oldMessageChannel;
 }
 
-console.log('host teardown runtime: startup rejection, _start exception, and ExitStatus all release lazy provider');
+console.log('host teardown runtime: startup rejection, _start exception, Asyncify wait rejection, and ExitStatus all release lazy provider');

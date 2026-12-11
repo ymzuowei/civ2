@@ -2,7 +2,8 @@
 
 Status: PREPARED; no browser acceptance is claimed.
 Candidate branch: integration/CIV2-T015-T025-native-ready
-Candidate head at preparation: 7c2fc99904faa9029feffc7a7ca8d23f45b3b9c9
+Runbook preparation commit: 5222289da697395554c851c253c6c47b4a91e04e
+Use the current reviewed PR #46 head when performing the build; do not pin this historical documentation commit as the runtime candidate.
 
 ## Safety and preservation rules
 
@@ -15,14 +16,37 @@ Candidate head at preparation: 7c2fc99904faa9029feffc7a7ca8d23f45b3b9c9
 
 ## Build and serve
 
-1. Checkout the exact candidate branch/head and run the existing Native Web build after the existing WASI module build:
-   python3 tools/build_web.py
-2. Serve only the generated build/web directory on loopback, for example:
+1. In Git Bash, checkout the reviewed PR #46 branch. Keep the worktree clean and preserve all T015/T025 changes:
+   git switch integration/CIV2-T015-T025-native-ready
+   git pull --ff-only
+2. Build the shared WASM module and assemble the site using the same two-stage sequence as CI:
+   sh tools/fetch-toolchain.sh
+   python3 tools/build_port.py module c
+   python3 tools/build_web.py --no-module
+3. Checkout the exact private civ2-web overlay revision used by the qualified CI run into a separate directory (not inside the Native repository):
+   git clone https://github.com/ymzuowei/civ2-web.git /d/civ2-t015-overlay
+   git -C /d/civ2-t015-overlay checkout --detach c7d209c0950fc262a6fa8a18f213f5f6d4187a4d
+   The clone requires the user's own authorized read access. Do not put a token in the command line, shell history, or logs.
+4. Apply the four patchers to the assembled output only; do not patch Native source files:
+   for script in patch_t015_sparse_clock.py patch_t015_sparse_shadow_consumer.py patch_t015_sparse_pair_validator.py patch_t015_dual_clock_schema.py; do
+     python3 -B "/d/civ2-t015-overlay/scripts/$script" build/web || exit 1
+   done
+5. Run the same four patchers a second time. Every one must report ALREADY_APPLIED; any APPLIED, STOP, or nonzero exit means stop and investigate rather than serving a partial candidate:
+   for script in patch_t015_sparse_clock.py patch_t015_sparse_shadow_consumer.py patch_t015_sparse_pair_validator.py patch_t015_dual_clock_schema.py; do
+     output="$(python3 -B "/d/civ2-t015-overlay/scripts/$script" build/web)" || exit 1
+     printf '%s\\n' "$output"
+     case "$output" in *ALREADY_APPLIED*) ;; *) exit 1 ;; esac
+   done
+6. Verify all eight shipped runtime modules exist and are non-empty:
+   for f in council_local_pair.js council_frame_provider.js opening_native.js opening_trial.js standalone_media.js council_host_bridge.js council_native_trial.js council_range_provider.js; do
+     test -s "build/web/$f" || exit 1
+   done
+7. Serve only the generated build/web directory on loopback:
    python3 -m http.server 8000 --bind 127.0.0.1 --directory build/web
-3. Open http://127.0.0.1:8000/?setup=1, import the local Civ2 game folder/ZIP through the normal setup UI, then start the game.
-4. Keep the game installation's original Video/COUNCIL0.AVI, COUNCIL1.AVI, COUNCIL2.AVI, and OPENING.AVI available. The runtime selects Council source AVIs by basename from the imported game files. No source AVI should be edited or replaced.
+8. Open http://127.0.0.1:8000/?setup=1, import the local Civ2 game folder/ZIP through the normal setup UI, then start the game.
+9. Keep the game installation's original Video/COUNCIL0.AVI, COUNCIL1.AVI, COUNCIL2.AVI, and OPENING.AVI available. The runtime selects Council source AVIs by basename from the imported game files. No source AVI should be edited or replaced.
 
-This runbook uses the local .civ2media file picker, not the protected runner's /__civ2_local_media range endpoint. It therefore does not bypass or alter the protected runner's source-lock policy.
+The four patchers and their pinned revision are the same ones qualified in Run #66. They modify only build/web output. This local candidate sequence does not invoke or bypass the protected civ2-web runner or its source-lock policy. Do not upload the assembled site or private overlay checkout as a public artifact.
 
 ## Query gates
 
@@ -76,6 +100,8 @@ A successful page load or a populated stats object is not acceptance by itself. 
 
 - Run #66 (48679857769) passed the manually dispatched overlay-applied candidate build and second-pass idempotency checks.
 - Run #72 (48753739350) passed the four-path Node teardown runtime test and Native CI gates.
-- Run #73 (48754511603) passed the same ordinary CI gates after this documentation preparation; private overlay steps were skipped by design.
-- None of those runs is browser UAT, protected-runner acceptance, or HRLD/ZMSK transparency acceptance.
+- Run #73 (48754511603) passed ordinary CI; private overlay steps were skipped by design.
+- Run #74 (48772659493) passed both jobs, including the four-path teardown test, WASM build, site assembly, and runtime module gate. Private overlay steps were skipped by design on this push event.
+- Run #66 (48679857769) remains the evidence that the four overlays were actually applied and then passed second-pass idempotency on an assembled candidate site.
+- None of those runs is local browser UAT, protected-runner acceptance, or HRLD/ZMSK transparency acceptance.
 - PR #46 remains Draft and unmerged.

@@ -34,7 +34,7 @@ Use the current reviewed PR #46 head when performing the build; do not pin this 
 5. Run the same four patchers a second time. Every one must report ALREADY_APPLIED; any APPLIED, STOP, or nonzero exit means stop and investigate rather than serving a partial candidate:
    for script in patch_t015_sparse_clock.py patch_t015_sparse_shadow_consumer.py patch_t015_sparse_pair_validator.py patch_t015_dual_clock_schema.py; do
      output="$(python3 -B "/d/civ2-t015-overlay/scripts/$script" build/web)" || exit 1
-     printf '%s\\n' "$output"
+     printf '%s\n' "$output"
      case "$output" in *ALREADY_APPLIED*) ;; *) exit 1 ;; esac
    done
 6. Verify all eight shipped runtime modules exist and are non-empty:

@@ -342,3 +342,19 @@ Validation status: the teardown source-contract assertions passed in CI run #35 
 ### Remaining validation boundary
 
 The successful Native CI site assembly does not itself run the civ2-web private overlay pipeline, and run 52 retained only the compiled WASM module. The combined overlay-applied candidate site has not yet been built and browser-tested under the protected runner. Browser UAT with the full local media source remains required; no HRLD/ZMSK manual acceptance is claimed.
+
+
+## Overlay-applied candidate build qualification (2026-12-11)
+
+- Manual workflow-dispatch run [#66 / 48679857769](https://github.com/ymzuowei/civ2/actions/runs/48679857769) completed successfully on combined Native head `9bed26065927445d96f96ef2ebbf168eafc02c0f`.
+- Both jobs passed: `web-unit` and `wasm-c`. The latter completed focused T025 Native contracts, the shared WASM C build, full Web site assembly, overlay checkout/application, idempotency verification, shipped T015/T025 runtime-module gate, and artifact retention.
+- The private `ymzuowei/civ2-web` checkout succeeded at the exact reviewed overlay commit `c7d209c0950fc262a6fa8a18f213f5f6d4187a4d`. The checkout used `CIV2_WEB_READ_TOKEN` and `persist-credentials: false`; logs mask the credential.
+- All four patchers applied to the assembled `build/web` site:
+  - `patch_t015_sparse_clock.py` → `CIV2_T015_SPARSE_CLOCK_RUNTIME_OVERLAY=APPLIED`
+  - `patch_t015_sparse_shadow_consumer.py` → `CIV2_T015_SPARSE_SHADOW_CONSUMER=APPLIED`
+  - `patch_t015_sparse_pair_validator.py` → `CIV2_T015_SPARSE_PAIR_VALIDATOR=APPLIED`
+  - `patch_t015_dual_clock_schema.py` → `CIV2_T015_DUAL_CLOCK_SCHEMA_OVERLAY=APPLIED`
+- The second pass ran all four patchers again and each returned `ALREADY_APPLIED`; the workflow explicitly required that marker for every script.
+- The shipped-module gate verified all eight required T015/T025 runtime modules in `build/web`.
+- Artifact `t015-game-c`, ID `16471847491`, size 2,103,639 bytes, SHA-256 `2e86cf51059211332d78713168db5137ed52e64f8d1cc11580c9816f55d88e8a`, one-day retention. The upload path was only `build/wasm/c`; neither the private overlay checkout nor assembled `build/web` was uploaded.
+- This closes the CI overlay-application/idempotency gap. It does **not** establish protected-runner acceptance or browser UAT, and does not qualify HRLD/ZMSK transparency. PR #46 remains Draft; Native `main`, source lock, protected runner, release pins, and deployment were not changed by this run.

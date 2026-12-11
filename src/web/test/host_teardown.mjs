@@ -8,6 +8,17 @@ import {runGame} from '../host.js';
 const listeners = () => ({addEventListener() {}});
 const oldWindow = globalThis.window;
 const oldDocument = globalThis.document;
+const oldMessageChannel = globalThis.MessageChannel;
+class TestMessageChannel {
+    constructor() {
+        this.port1 = {onmessage: null, close() {}};
+        this.port2 = {postMessage() {}, close() {}};
+    }
+    close() {
+        this.port1.close();
+        this.port2.close();
+    }
+}
 const canvas = {
     style: {},
     getContext: () => ({}),
@@ -24,6 +35,10 @@ globalThis.document = {
     ...listeners(),
     hidden: false,
 };
+// Node's real MessageChannel owns event-loop handles. This test rejects WASM
+// before any async import can use the channel, so a no-op channel keeps the
+// process deterministic without changing production host behavior.
+globalThis.MessageChannel = TestMessageChannel;
 
 let disposed = 0;
 const provider = {
@@ -51,5 +66,7 @@ try {
     else globalThis.window = oldWindow;
     if (oldDocument === undefined) delete globalThis.document;
     else globalThis.document = oldDocument;
+    if (oldMessageChannel === undefined) delete globalThis.MessageChannel;
+    else globalThis.MessageChannel = oldMessageChannel;
 }
 console.log('host teardown runtime: WASM startup rejection releases lazy provider');

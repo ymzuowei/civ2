@@ -112,8 +112,10 @@ static int modern_name(const char *name,char id[16])
     for(p=name;*p;p++) if(*p=='/'||*p=='\\') base=p+1;
     n=strlen(base);
     if(n<5||n-4>=16||strcasecmp(base+n-4,".AVI")) return 0;
-    if(!hrld_avi_name(base) && strcasecmp(base,"COUNCIL0.AVI")&&strcasecmp(base,"COUNCIL1.AVI")&&strcasecmp(base,"COUNCIL2.AVI")&&
-       !trial_extra_name(base)) return 0;
+    if(getenv("CIV2_T027_HRLD_MEDIA")) {
+        if(!hrld_avi_name(base)) return 0;
+    } else if(strcasecmp(base,"COUNCIL0.AVI")&&strcasecmp(base,"COUNCIL1.AVI")&&strcasecmp(base,"COUNCIL2.AVI")&&
+              !trial_extra_name(base)) return 0;
     for(i=0;i<n-4;i++) id[i]=(char)toupper((unsigned char)base[i]);
     id[n-4]=0;return 1;
 }

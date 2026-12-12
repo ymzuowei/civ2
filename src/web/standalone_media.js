@@ -3,11 +3,13 @@
 import {planCouncilSeek} from './council_frame_provider.js';
 import {createCouncilRange} from './council_range_provider.js';
 import {STANDALONE_LOCAL_PACK} from './council_local_pair.js';
+import {HRLD_IDS} from './hrld_media.js';
 const MAX=128*1024*1024,HEADER=32*1024*1024;
 const sha=s=>typeof s==='string'&&/^[a-f0-9]{64}$/.test(s);
 const int=(n,a,b)=>Number.isSafeInteger(n)&&n>=a&&n<=b;
 const check=(v,code)=>{if(!v)throw Error(code);};
-const idOK=id=>/^(?:COUNCIL[012]|ANARCHY[012]|WONDER(?:0[0-9]|1[0-9]|2[0-7])|LAUNCH|WINWIN)$/.test(id);
+const HRLD_SET=new Set(HRLD_IDS);
+const idOK=id=>/^(?:COUNCIL[012]|ANARCHY[012]|WONDER(?:0[0-9]|1[0-9]|2[0-7])|LAUNCH|WINWIN)$/.test(id)||HRLD_SET.has(id);
 const LEGACY_FALLBACK_IDS=new Set(['WONDER03','WONDER12','WONDER26']);
 async function read(file,start,bytes){
     check(int(start,0,file.size-1)&&int(bytes,1,Math.min(MAX,file.size-start)),'MODERN_RANGE');
@@ -129,7 +131,9 @@ export function createIndependentPlayer(directory,{makeRange=createCouncilRange,
                     if(token!==epoch)return null;
                     last=pic;
                 }
-                return {rgba:ctx.getImageData(0,0,canvas.width,canvas.height).data};
+                const rgba=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+                const mask=clip.masks?.[pic];
+                return mask?{rgba,mask}:{rgba};
             }catch{if(token===epoch)close();return null;}finally{busy=false;}
         },
         close,dispose(){close();directory.dispose();}

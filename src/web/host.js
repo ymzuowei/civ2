@@ -999,6 +999,7 @@ export async function runGame(opts) {
 
     const wasi = makeWasi(fs, opts.args, opts.env, () => memory);
     const imports = {host, wasi_snapshot_preview1: wasi};
+    try {
     const wasm = await opts.wasm;
     const {instance} = wasm instanceof WebAssembly.Module ? {instance: await WebAssembly.instantiate(wasm, imports)}
         : wasm instanceof Response
@@ -1017,7 +1018,6 @@ export async function runGame(opts) {
     stats.busyMs = 0;           // time in the game's code
     stats.resumes = 0;          // its stack wound back after a wait
     let councilLongTasks = 0;  // bounded metadata-only diagnostics, opt-in
-    try {
     for (;;) {
         const t = performance.now();
         try {
@@ -1052,12 +1052,13 @@ export async function runGame(opts) {
         exports.asyncify_start_rewind(asyncData);
     }
     } finally {
-        councilTrial.dispose();councilStats();modern?.dispose();
+        host.host_music_stop();
+        unsubscribeVolume();
+        musicGain?.disconnect();
+        effectsGain?.disconnect();
+        masterGain?.disconnect();
+        councilTrial.dispose();
+        councilStats();
     }
-    host.host_music_stop();
-    unsubscribeVolume();
-    musicGain?.disconnect();
-    effectsGain?.disconnect();
-    masterGain?.disconnect();
     return code;
 }

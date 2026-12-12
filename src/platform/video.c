@@ -1139,8 +1139,9 @@ LRESULT WINAPI ICSendMessage(HIC h, UINT msg, DWORD_PTR a, DWORD_PTR b)
                 unsigned char *p=realloc(c->render_mask,mask_bytes);if(!p)return ICERR_ERROR;
                 c->render_mask=p;c->render_mask_capacity=mask_bytes;
             }
-            status=host_modern_frame(rd32(d->lpSrc),c->render_pixels,(uint32_t)bytes,
-                                     c->modern_mask?c->render_mask:NULL,c->modern_mask?(uint32_t)mask_bytes:0);
+            status=c->modern_mask ?
+                host_hrld_frame(rd32(d->lpSrc),c->render_pixels,c->render_mask) :
+                host_modern_frame(rd32(d->lpSrc),c->render_pixels,(uint32_t)bytes);
             if(status==2)return ICERR_OK; /* original empty-picture slot */
             if(status!=1&&status!=3)return 1;
             if(c->modern_mask&&status!=3)return ICERR_ERROR;

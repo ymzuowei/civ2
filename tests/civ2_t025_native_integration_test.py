@@ -1,6 +1,9 @@
 """Focused Native T015 + T025 integration contracts; no unrelated feature assertions."""
 from pathlib import Path
 import unittest
+import os
+
+NATIVE_ONLY = os.environ.get("CIV2_NATIVE_ONLY") == "1"
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -14,13 +17,13 @@ class T025NativeIntegration(unittest.TestCase):
         cls.video = read("src/platform/video.c")
         cls.sound = read("src/auto/sound.cpp")
         cls.header = read("src/host/host.h")
-        cls.host = read("src/web/host.js")
-        cls.main = read("src/web/main.js")
+        cls.host = "" if NATIVE_ONLY else read("src/web/host.js")
+        cls.main = "" if NATIVE_ONLY else read("src/web/main.js")
         cls.build = read("tools/build_web.py")
-        cls.trial = read("src/web/council_native_trial.js")
-        cls.bridge = read("src/web/council_host_bridge.js")
-        cls.ranges = read("src/web/council_range_provider.js")
-        cls.pair = read("src/web/council_local_pair.js")
+        cls.trial = "" if NATIVE_ONLY else read("src/web/council_native_trial.js")
+        cls.bridge = "" if NATIVE_ONLY else read("src/web/council_host_bridge.js")
+        cls.ranges = "" if NATIVE_ONLY else read("src/web/council_range_provider.js")
+        cls.pair = "" if NATIVE_ONLY else read("src/web/council_local_pair.js")
         cls.iv41 = read("src/third_party/indeo4/iv41.c")
         cls.iv41_h = read("src/third_party/indeo4/iv41.h")
         cls.ivi = read("src/third_party/indeo4/ivi.c")
@@ -39,13 +42,15 @@ class T025NativeIntegration(unittest.TestCase):
         for name in ("host_modern_open", "host_modern_close", "host_modern_audio", "host_modern_frame",
                      "host_council_open", "host_council_frame", "host_council_close", "host_council_take"):
             self.assertIn(name, self.header)
-            self.assertIn(name, self.host)
+            if not NATIVE_ONLY:
+                self.assertIn(name, self.host)
         self.assertIn("host_modern_frame", self.video)
         self.assertIn("host_council_open(a->data", self.video)
         self.assertIn("host_council_frame(frame, last", self.video)
         self.assertIn("host_council_take(render_frame", self.video)
         self.assertIn("if (a->council_trial) media_trial_close(a);", self.video)
 
+    @unittest.skipIf(NATIVE_ONLY, "Combined Web qualification")
     def test_owner_local_shadow_does_not_change_default_startup(self):
         self.assertIn("query.get('councilShadow') === '1'", self.main)
         self.assertRegex(self.main, r"\['localhost',\s*'127\.0\.0\.1'\]\.includes\(location\.hostname\)")
@@ -59,6 +64,7 @@ class T025NativeIntegration(unittest.TestCase):
         self.assertIn("selected_council_name(base)", self.video)
         self.assertIn("trial_extra_name(base)) return 0", self.video)
 
+    @unittest.skipIf(NATIVE_ONLY, "Combined Web qualification")
     def test_sparse_mapping_and_bounded_latest_frame_scheduler(self):
         for token in ("validateSparseSlots", "sparseSourceMatches", "slotToPicture"):
             self.assertIn(token, self.trial)
@@ -75,8 +81,9 @@ class T025NativeIntegration(unittest.TestCase):
         self.assertIn("draw_council_ready", self.video)
         self.assertIn("render_scope", self.video)
         self.assertIn("CIV2_T025_COUNCIL_RENDER", self.video)
-        self.assertRegex(self.main, r"query\.get\('councilRender'\)\s*===\s*'1'")
-        self.assertIn("CIV2_T025_COUNCIL_STATE_ONLY", self.main)
+        if not NATIVE_ONLY:
+            self.assertRegex(self.main, r"query\.get\('councilRender'\)\s*===\s*'1'")
+            self.assertIn("CIV2_T025_COUNCIL_STATE_ONLY", self.main)
 
     def test_state_only_elision_keeps_reference_decode_order(self):
         self.assertIn("iv41_decode_opaque_state", self.iv41)

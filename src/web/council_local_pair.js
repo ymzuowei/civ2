@@ -1,5 +1,5 @@
 // Owner-local, one session only. Optional fixed loopback range transport; no storage.
-import {planCouncilSeek,validateSparseSlots} from './council_frame_provider.js';
+import {planCouncilSeek,validateSparseSlots,densePictureTable} from './council_frame_provider.js';
 import {verifyOpeningPair,verifyStandaloneOpening} from './opening_native.js';
 const MAX=128*1024*1024, META=4*1024*1024;
 const hex=x=>Array.from(new Uint8Array(x),b=>b.toString(16).padStart(2,'0')).join('');
@@ -37,8 +37,9 @@ async function verifyCouncilPayload(sourceHash,payload,m,{subtle,supported,era,i
         throw Error('PAIR_CONFIG');
     const sparse=m.schema===2?validateSparseSlots(m.sparseSlots,t):null;
     if(m.schema===1&&m.sparseSlots!==undefined)throw Error('PAIR_SCHEMA');
-    planCouncilSeek(t,t.nativeStart,payload.length);
-    planCouncilSeek(t,t.nativeStart+t.samples.length-1,payload.length);
+    const decoderTable=sparse?densePictureTable(sparse,t):t;
+    planCouncilSeek(decoderTable,decoderTable.nativeStart,payload.length);
+    planCouncilSeek(decoderTable,decoderTable.nativeStart+decoderTable.samples.length-1,payload.length);
     if(hex(await subtle.digest('SHA-256',payload))!==m.derivedSha256)throw Error('PAIR_DIGEST');
     const config={codec:c.codec,codedWidth:c.codedWidth,codedHeight:c.codedHeight,
         description:new Uint8Array(c.description)};

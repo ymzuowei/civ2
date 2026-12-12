@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [integration/CIV2-T015-native-ready, integration/CIV2-T015-T025-native-ready]
+    branches: [integration/CIV2-T015-native-ready, integration/CIV2-T015-T025-native-ready, integration/t027-hrld-zmsk-candidate-20261212]
   workflow_dispatch:
 
 permissions:

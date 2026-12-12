@@ -7,6 +7,7 @@ import {runGame} from './host.js';
 import {chooseCouncilSource, chooseLocalCouncilShadow, chooseLocalMediaPack, openLocalRangePack, readLazyMediaPack, hostedMediaPin, hostedAudioPin, readStandaloneOpening} from './council_local_pair.js';
 import {chooseOpeningSource, playNativeOpening} from './opening_native.js';
 import {readIndependentDirectory,createIndependentPlayer} from './standalone_media.js';
+import {readHrldDirectory} from './hrld_media.js';
 import {createAudioVolume, audioLabels} from './audio_volume.js';
 import {createToolbarCollapse, toolbarLabels} from './toolbar.js';
 import {installTerrainGuide} from './terrain_guide.js';
@@ -940,8 +941,18 @@ async function play(store) {
         }catch(e){window.civ2StandaloneOpening={state:'UNAVAILABLE'};console.warn('Standalone opening:',e.message);}
         finally{range?.dispose();}
     }
+    const hrldStandalone=query.get('hrld')==='1'&&['localhost','127.0.0.1'].includes(location.hostname)&&!window.civ2Test;
+    if(query.get('hrld')==='1'&&!hrldStandalone)window.civ2HrldMedia={state:'LOCAL_ONLY'};
     let independentMedia=null;
-    if(standaloneRequested&&(hostedStandalone||query.get('mediaStandalone')==='1')){
+    if(hrldStandalone){
+        let file=null;
+        try{
+            file=await openLocalRangePack({standaloneHrld:true,timeoutMs:30000});
+            const directory=await readHrldDirectory(file,{sha:file.verifiedLocalSha,size:file.size});
+            independentMedia=createIndependentPlayer(directory);
+            window.civ2HrldMedia={state:'VERIFIED',clips:21};
+        }catch(e){file?.dispose();window.civ2HrldMedia={state:'UNAVAILABLE'};console.warn('HRLD standalone media:',e.message);}
+    }else if(standaloneRequested&&(hostedStandalone||query.get('mediaStandalone')==='1')){
         let video=null,audio=null;
         try{
             let pin,videoPin;
@@ -985,6 +996,11 @@ async function play(store) {
     // (the platform's log: ?log, in the console)
     // (Auto, the system's language: English)
     const env = {CIV2_DATA: DATA, CIV2_SYSTEM_LANG: 'en'};
+    if(hrldStandalone&&independentMedia){
+        env.CIV2_T015_INDEPENDENT_MEDIA='1';
+        env.CIV2_T027_HRLD_MEDIA='1';
+        window.civ2MediaMode='hrld-standalone';
+    }
     if (query.get('customLang') !== '1')
         env.CIV2_PREFER_SITE_LANG = '1';
     if (query.get('langTrace') === '1')
@@ -1009,7 +1025,7 @@ async function play(store) {
         env.CIV2_BROWSER_HD_OPENING = '1';
     // Legacy T025 source-AVI-keyed shadow path remains available only when
     // the authenticated Worker has not selected the independent dual-pin mode.
-    const automaticMedia = !standaloneRequested && !window.civ2Test &&
+    const automaticMedia = !standaloneRequested && !hrldStandalone && !window.civ2Test &&
         (remoteMedia || ['localhost','127.0.0.1'].includes(location.hostname)) &&
         query.get('media') !== 'original' &&
         !['openingNative','councilShadow','councilEra','councilRender','councilStateOnly','mediaPack'].some(k=>query.has(k));

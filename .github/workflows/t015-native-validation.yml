@@ -1,92 +1,16 @@
-# Focused validation for the isolated Native T015 integration branch.
-# This deliberately does not publish or mutate the "latest" release.
+# Dispatch registration for the trusted T015 validation workflow.
+# The selected integration ref contains the full validation workflow.
 name: T015 Native validation
 
 on:
-  pull_request:
-    branches: [main]
-  push:
-    branches: [integration/CIV2-T015-native-ready, integration/CIV2-T015-T025-native-ready, integration/t027-hrld-zmsk-candidate-20261212]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-concurrency:
-  group: t015-native-validation-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
-  web-unit:
+  dispatch-entry:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - name: Run browser-independent Web unit tests
-        run: node src/web/test/unit.mjs
-      - name: Run host exceptional-teardown runtime test
-        run: node src/web/test/host_teardown.mjs
-
-  wasm-c:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: Install existing WASI toolchain
-        run: sh tools/fetch-toolchain.sh
-      - name: Run focused T025 Native integration contracts
-        run: python3 tests/civ2_t025_native_integration_test.py
-      - name: Run T027 HRLD and ZMSK Native ABI contracts
-        run: python3 tests/t027_hrld_native_mask_test.py
-      - name: Build the shared WebAssembly C module once
-        run: python3 tools/build_port.py module c
-      - name: Assemble the Web site from the already-built module
-        run: python3 tools/build_web.py --no-module
-      # Private civ2-web access is deliberately restricted to a manually
-      # dispatched run on this trusted integration branch. PR and push runs
-      # never receive or evaluate the private-repository credential.
-      - name: Checkout the branch-scoped civ2-web T015 overlays
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration/CIV2-T015-T025-native-ready'
-        uses: actions/checkout@v7
-        with:
-          repository: ymzuowei/civ2-web
-          ref: c7d209c0950fc262a6fa8a18f213f5f6d4187a4d
-          token: ${{ secrets.CIV2_WEB_READ_TOKEN }}
-          path: civ2-web-overlay
-          persist-credentials: false
-      - name: Apply T015 overlays to the assembled Native site
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration/CIV2-T015-T025-native-ready'
-        run: |
-          set -euo pipefail
-          for script in \
-            patch_t015_sparse_clock.py \
-            patch_t015_sparse_shadow_consumer.py \
-            patch_t015_sparse_pair_validator.py \
-            patch_t015_dual_clock_schema.py; do
-            python3 -B "civ2-web-overlay/scripts/$script" build/web
-          done
-      - name: Verify T015 overlay idempotency on the assembled site
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/integration/CIV2-T015-T025-native-ready'
-        run: |
-          set -euo pipefail
-          for script in \
-            patch_t015_sparse_clock.py \
-            patch_t015_sparse_shadow_consumer.py \
-            patch_t015_sparse_pair_validator.py \
-            patch_t015_dual_clock_schema.py; do
-            output="$(python3 -B "civ2-web-overlay/scripts/$script" build/web)"
-            printf '%s\n' "$output"
-            [[ "$output" == *ALREADY_APPLIED* ]]
-          done
-      - name: Verify the shipped T015 and T025 runtime modules
-        run: |
-          for f in council_local_pair.js council_frame_provider.js opening_native.js opening_trial.js standalone_media.js council_host_bridge.js council_native_trial.js council_range_provider.js hrld_media.js; do
-            test -s "build/web/$f"
-          done
-      - name: Retain the compiled module for this run
-        uses: actions/upload-artifact@v7
-        with:
-          name: t015-game-c
-          path: build/wasm/c
-          retention-days: 1
+      - name: Confirm dispatch entry
+        run: echo "Select integration/CIV2-T015-T025-native-ready to run the full validation workflow."

@@ -37,11 +37,14 @@ int w2c_host_host_modern_audio(uint32_t offset, void *dst, uint32_t bytes)
     return 0;
 }
 
-int w2c_host_host_modern_frame(uint32_t frame, void *rgba, uint32_t bytes)
+int w2c_host_host_modern_frame(uint32_t frame, void *rgba, uint32_t bytes,
+                               void *mask, uint32_t mask_bytes)
 {
     (void)frame;
     (void)rgba;
     (void)bytes;
+    (void)mask;
+    (void)mask_bytes;
     return 0;
 }
 

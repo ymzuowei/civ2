@@ -14,7 +14,7 @@ const encode=new TextEncoder();
 const video={verifiedLocalSha:STANDALONE_LOCAL_PACK.sha,size:STANDALONE_LOCAL_PACK.size,
     slice(a,b){assert.deepEqual([a,b],[40,42]);return new Blob([payload]);},dispose(){}};
 function companion(row){
-    const header=encode.encode(JSON.stringify({schema:1,scope:'STANDALONE_NATIVE_EVENTS',
+    const header=encode.encode(JSON.stringify({schema:2,scope:'STANDALONE_NATIVE_EVENTS',clockModels:{video:'DENSE_PICTURE',event:'NATIVE_SLOT',audio:'NATIVE_PCM_OR_VERIFIED_SILENCE'},
         videoPack:{sha256:video.verifiedLocalSha,bytes:video.size},clips:[row]}));
     const prefix=new Uint8Array(12);prefix.set(encode.encode('CIV2A01\n'));
     new DataView(prefix.buffer).setUint32(8,header.length,true);
@@ -62,7 +62,7 @@ try{
     const hostedVideoPin={sha:'e'.repeat(64),size:video.size};
     const hostedVideo={...video,verifiedLocalSha:undefined,verifiedMediaSha:hostedVideoPin.sha};
     const hostedRow={...row,audio:{mode:'verified-silent'}};
-    const hostedHeader=encode.encode(JSON.stringify({schema:1,scope:'STANDALONE_NATIVE_EVENTS',
+    const hostedHeader=encode.encode(JSON.stringify({schema:2,scope:'STANDALONE_NATIVE_EVENTS',clockModels:{video:'DENSE_PICTURE',event:'NATIVE_SLOT',audio:'NATIVE_PCM_OR_VERIFIED_SILENCE'},
         videoPack:{sha256:hostedVideoPin.sha,bytes:hostedVideoPin.size},clips:[hostedRow]}));
     const hostedPrefix=new Uint8Array(12);hostedPrefix.set(encode.encode('CIV2A01\n'));
     new DataView(hostedPrefix.buffer).setUint32(8,hostedHeader.length,true);

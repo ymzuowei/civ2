@@ -11,8 +11,6 @@
 // (keys 0, 1 ...) and 'info', its description; not the game's, so not
 // cleared with it.
 
-import {prepareHdCompaction} from './hdpack_compaction.js';
-
 const DB = 'OpenCiv2', FILES = 'files', META = 'meta', HD = 'hd';
 
 function req(r) {
@@ -82,43 +80,8 @@ export async function openStore(onBlocked) {
             t.objectStore(META).put(v, k);
             return done(t);
         },
-        // T025: remove exactly one optional metadata record; never clear game files.
-        async removeMeta(k) {
-            const t = db.transaction(META, 'readwrite');
-            t.objectStore(META).delete(k);
-            return done(t);
-        },
         async get(k) {
             return req(tx('readonly').get(k));
-        },
-        // Hosted first install is all-or-nothing. Never clear or overwrite.
-        async installHostedEmpty(entries,game) {
-            return new Promise((resolve,reject)=>{
-                const t=db.transaction([FILES,META],'readwrite'),f=t.objectStore(FILES),m=t.objectStore(META);
-                let reason=null,finished=false;
-                const stop=code=>{reason??=code;try{t.abort();}catch{}};
-                t.onabort=()=>reject(Error(reason||'HOSTED_ABORT'));
-                t.onerror=()=>{reason??='HOSTED_WRITE_ERROR';};
-                t.oncomplete=()=>finished&&!reason?resolve():reject(Error('HOSTED_INCOMPLETE'));
-                const count=f.count(),meta=m.get('game');
-                let ready=0;
-                const check=()=>{
-                    if(++ready!==2)return;
-                    if(count.result!==0||meta.result!==undefined)return stop('HOSTED_EXISTING_GAME');
-                    let i=0;
-                    const next=()=>{
-                        try{
-                            if(i===entries.length){
-                                const r=m.add(game,'game');r.onsuccess=()=>{finished=true;};return;
-                            }
-                            const [k,data,mtime]=entries[i++];
-                            const r=f.add({data,mtime},k);r.onsuccess=next;
-                        }catch{return stop('HOSTED_WRITE_ERROR');}
-                    };
-                    next();
-                };
-                count.onsuccess=meta.onsuccess=check;
-            });
         },
         async hdGet(k) {
             return req(db.transaction(HD, 'readonly').objectStore(HD).get(k));
@@ -129,15 +92,6 @@ export async function openStore(onBlocked) {
             for (const [k, v] of entries)
                 s.put(v, k);
             return done(t);
-        },
-        // Explicit maintenance only: normal gameplay never calls this.
-        // The full site fallback must remain available for old runtime rollback.
-        async hdPrepareCompaction(rollbackFull) {
-            const s = db.transaction(HD, 'readonly').objectStore(HD);
-            const [legacyInfo,legacyPruned,additiveInfo] = await Promise.all(
-                ['info','pruned','t015-v1:info'].map(k=>req(s.get(k))));
-            const plan=await prepareHdCompaction({rollbackFull,legacyInfo,legacyPruned,additiveInfo});
-            return {summary:plan.summary, apply:options=>plan.apply(db,options)};
         },
         async hdClear() {
             const t = db.transaction(HD, 'readwrite');

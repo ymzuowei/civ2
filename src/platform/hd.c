@@ -29,6 +29,8 @@
  */
 #include "plat.h"
 #include "hd.h"
+#include "hd_grid_batch.h"
+#include <limits.h>
 #include "../host/host.h"
 #define STBI_ONLY_PNG
 #define STBI_NO_STDIO
@@ -45,6 +47,23 @@ int plat_profile_string(const char *file, const char *section, const char *key, 
 int hd_on;
 int hd_art;
 int hd_density = 1;
+
+/* B012: live HD planes, distinct from WebAssembly.Memory high-water.
+ * Only fully allocated planes are counted; no bitmap contents are logged. */
+static uint64_t hd_live_bytes;
+static unsigned hd_live_planes;
+uint32_t plat_diag_hd_bytes(void)
+{
+    return (uint32_t)(hd_live_bytes > UINT32_MAX ? UINT32_MAX : hd_live_bytes);
+}
+uint32_t plat_diag_hd_planes(void) { return hd_live_planes; }
+static uint64_t plane_bytes(const Bitmap *b)
+{
+    uint64_t pixels = (uint64_t)(unsigned)b->w * (unsigned)b->h;
+    uint64_t d = (unsigned)b->hd_d;
+    unsigned n = b->bpp == 8 ? 1u : b->bpp == 32 ? 4u : 0u;
+    return pixels * (d * d * 4u + n + 1u);
+}
 
 /* ---- the pack ---- */
 
@@ -158,12 +177,19 @@ static Entry *decode(int id)
 typedef struct Scaled {
     int id, w, h, opaque;
     uint32_t *px;
+    unsigned char solid_known, solid; /* lazy: only HD whole-picture callers ask */
     uint64_t used;
     struct Scaled *next;
 } Scaled;
 static Scaled *scaled[1024];
 static uint64_t scaled_bytes;
 #define SCALED_BUDGET (128u << 20)
+
+/* Read-only counts of actual HD whole-picture paths (not pixel contents).
+ * Used to verify whether full throne backgrounds take the fast opaque path. */
+static uint32_t hd_picture_solid_copies, hd_picture_alpha_blends;
+uint32_t plat_diag_hd_picture_solid(void) { return hd_picture_solid_copies; }
+uint32_t plat_diag_hd_picture_alpha(void) { return hd_picture_alpha_blends; }
 
 /* Inside the diamond the w x h box holds (terrain): its pixels are drawn
    opaque, the others not at all, so neighbouring tiles meet without seams
@@ -268,13 +294,33 @@ static uint32_t *make_scaled(Entry *a, int w, int h, int opaque)
     return out;
 }
 
-static const uint32_t *picture(int id, int w, int h, int opaque)
+/* Only whole-picture rendering needs opaque fast-path metadata.  Evaluate
+ * a scaled image once on demand, not on every atlas decode or sprite. */
+static int scaled_solid(Scaled *p)
+{
+    size_t k, count;
+    if (!p->solid_known) {
+        p->solid_known = 1;
+        p->solid = 1;
+        count = (size_t)p->w * p->h;
+        for (k = 0; k < count; k++)
+            if ((p->px[k] >> 24) != 255) {
+                p->solid = 0;
+                break;
+            }
+    }
+    return p->solid;
+}
+
+static const uint32_t *picture(int id, int w, int h, int opaque, int *solid)
 {
     Scaled **bucket = &scaled[((unsigned)id * 31u + (unsigned)w * 7u + (unsigned)h) & 1023], *p;
     Entry *a;
     for (p = *bucket; p; p = p->next)
         if (p->id == id && p->w == w && p->h == h && p->opaque == opaque) {
             p->used = ++tick;
+            if (solid)
+                *solid = scaled_solid(p);
             return p->px;
         }
     if (w <= 0 || h <= 0 || (int64_t)w * h > 4096 * 4096 || !(a = decode(id)))
@@ -303,6 +349,8 @@ static const uint32_t *picture(int id, int w, int h, int opaque)
     p->next = *bucket;
     *bucket = p;
     scaled_bytes += (uint64_t)w * h * 4;
+    if (solid)
+        *solid = scaled_solid(p);
     return p->px;
 }
 
@@ -331,6 +379,10 @@ static void block(Bitmap *b, int x, int y, uint32_t c)
 
 void hd_bitmap_free(Bitmap *b)
 {
+    if (b->hd && b->hd_prev && b->hd_big && b->hd_d > 0) {
+        hd_live_bytes -= plane_bytes(b);
+        hd_live_planes--;
+    }
     free(b->hd);
     free(b->hd_prev);
     free(b->hd_big);
@@ -365,6 +417,8 @@ static int plane(Bitmap *b)
     b->hd_h = b->h;
     b->hd_d = hd_density;
     b->hd_bits = b->bits;
+    hd_live_bytes += plane_bytes(b);
+    hd_live_planes++;
     for (y = 0; y < b->h; y++) {
         const unsigned char *row = bmp_row(b, y);
         memcpy(b->hd_prev + (size_t)y * b->w * n, row, (size_t)b->w * n);
@@ -513,10 +567,13 @@ static void commit_rect(Bitmap *b, int l, int t, int r, int bot)
 /* Draws w x h premultiplied pixels at physical (x, y), clipped to the
    physical rectangle; tint: in that colour (0xRRGGBB), -1 as they are;
    pixels scaled (nearest) when pw x ph is not w x h. */
-static void paint(Bitmap *b, const uint32_t *px, int pw, int ph, int x, int y, int w, int h, int l, int t, int r,
-                  int bot, int64_t tint)
+static void paint_opacity(Bitmap *b, const uint32_t *px, int pw, int ph, int x, int y, int w, int h, int l, int t, int r,
+                          int bot, int64_t tint, unsigned int opacity, unsigned int rgb_scale)
 {
     int d = hd_density, pitch = b->w * d, i, j;
+    const unsigned int red_scale = opacity * ((rgb_scale >> 16) & 255) / 255;
+    const unsigned int green_scale = opacity * ((rgb_scale >> 8) & 255) / 255;
+    const unsigned int blue_scale = opacity * (rgb_scale & 255) / 255;
     if (l < x) l = x;
     if (t < y) t = y;
     if (r > x + w) r = x + w;
@@ -535,6 +592,13 @@ static void paint(Bitmap *b, const uint32_t *px, int pw, int ph, int x, int y, i
             if (tint >= 0)
                 s = a << 24 | (((uint32_t)(tint >> 16) & 255) * a / 255) << 16 |
                     (((uint32_t)(tint >> 8) & 255) * a / 255) << 8 | ((uint32_t)tint & 255) * a / 255;
+            /* H022: scale every premultiplied channel, not alpha alone.
+               Cached picture bytes remain unchanged. */
+            if (opacity != 255 || rgb_scale != 0xffffffu) {
+                a = a * opacity / 255;
+                s = a << 24 | (((s >> 16) & 255) * red_scale / 255) << 16 |
+                    (((s >> 8) & 255) * green_scale / 255) << 8 | ((s & 255) * blue_scale / 255);
+            }
             if (a == 255) {
                 out[i] = s | 0xff000000u;
                 continue;
@@ -545,6 +609,12 @@ static void paint(Bitmap *b, const uint32_t *px, int pw, int ph, int x, int y, i
                      (((s >> 8) & 255) + ((dst >> 8) & 255) * ia / 255) << 8 | ((s & 255) + (dst & 255) * ia / 255);
         }
     }
+}
+
+static void paint(Bitmap *b, const uint32_t *px, int pw, int ph, int x, int y, int w, int h, int l, int t, int r,
+                  int bot, int64_t tint)
+{
+    paint_opacity(b, px, pw, ph, x, y, w, h, l, t, r, bot, tint, 255, 0xffffffu);
 }
 
 /* Copies the plane's rectangle (sw x sh at sx, sy of src) to dst's at x, y
@@ -879,6 +949,169 @@ void hd_dc_polygon(DC *dc, const double *xy, int n, unsigned int c)
 
 /* A scroll bar arrow's chevron, centred at (cx, cy), pointing up, down,
    left or right (0 to 3), on the arrow's white (as scroll_theme.h's). */
+
+/* Fine-tune two independent overlays without touching the game's grid
+   sprites, terrain texture or input geometry. The normal grid gets only a
+   very light dark HD accent (40/255, not the former 118/255); the pale city
+   work-radius stays thin and fades slightly more at smaller native zoom.
+   Native map tile width is independent of browser Fit and device DPR. */
+static unsigned hd_radius_grid_strength(int tile_width)
+{
+    unsigned strength;
+    /* Preserve a clear pale city cue but reduce its extra emphasis. The
+       original city-radius grid Sprite remains present at every zoom. */
+    if (tile_width >= 80)
+        return 164u;
+    if (tile_width <= 0)
+        return 104u;
+    strength = 164u * (unsigned)tile_width / 80u;
+    return strength < 104u ? 104u : strength;
+}
+
+/* A shared diamond edge appears in two tile outlines. Blending the
+   second tile over the first gives it a different apparent width and
+   brightness, and crossing corners brighten yet again. Instead capture
+   the greatest per-pixel coverage over the full post-terrain pass, then
+   composite each pixel only once. Pale city radius wins at joins.
+   The scratch mask is clipped to the current full/partial redraw and is
+   freed before returning to the game. No original art or saves involved. */
+typedef struct {
+    Bitmap *b;
+    uint16_t *pixels;     /* low 8 bits: alpha; bit 8: pale city radius */
+    int l, t, r, bot;     /* native pixel clip */
+    int pitch;            /* HD pixels per row in this mask */
+    int minx, miny, maxx, maxy; /* touched HD pixel bounds, inclusive */
+} HDGridBatch;
+static HDGridBatch grid_batch;
+
+int hd_grid_batch_begin(void *bits, int left, int top, int right, int bottom)
+{
+    Bitmap *b;
+    size_t pw, ph;
+    int d = hd_density;
+    uint16_t *mask;
+    if (grid_batch.pixels || !hd_art || !bits || d <= 0 ||
+        !(b = bmp_of_bits(bits)) || !plane(b) ||
+        !clip_rect(b, &left, &top, &right, &bottom))
+        return 0;
+    pw = (size_t)(right - left) * (unsigned)d;
+    ph = (size_t)(bottom - top) * (unsigned)d;
+    if (!pw || !ph || pw > INT_MAX || ph > INT_MAX ||
+        (size_t)right > (size_t)INT_MAX / (unsigned)d ||
+        (size_t)bottom > (size_t)INT_MAX / (unsigned)d ||
+        pw > SIZE_MAX / ph || pw * ph > SIZE_MAX / sizeof *mask ||
+        !(mask = calloc(pw * ph, sizeof *mask)))
+        return 0;      /* original grid sprites remain visible on OOM */
+    grid_batch.b = b;
+    grid_batch.pixels = mask;
+    grid_batch.l = left; grid_batch.t = top;
+    grid_batch.r = right; grid_batch.bot = bottom;
+    grid_batch.pitch = (int)pw;
+    grid_batch.minx = right * d;
+    grid_batch.miny = bottom * d;
+    grid_batch.maxx = left * d - 1;
+    grid_batch.maxy = top * d - 1;
+    return 1;
+}
+
+void hd_grid_batch_end(void *bits)
+{
+    HDGridBatch *g = &grid_batch;
+    int d = hd_density, ix, iy;
+    if (!g->pixels)
+        return;
+    if (g->b == bmp_of_bits(bits) && d > 0 &&
+        g->minx <= g->maxx && g->miny <= g->maxy) {
+        int l = g->minx / d, t = g->miny / d;
+        int r = g->maxx / d + 1, bot = g->maxy / d + 1;
+        /* Reconcile any last original Sprite pixels once, before changing
+           the HD plane. The mask does not alter the plane while gathering. */
+        sync_rect(g->b, l, t, r, bot);
+        for (iy = g->miny; iy <= g->maxy; iy++)
+            for (ix = g->minx; ix <= g->maxx; ix++) {
+                uint16_t sample = g->pixels[(size_t)(iy - g->t * d) *
+                                            g->pitch + ix - g->l * d];
+                unsigned alpha = sample & 255u;
+                unsigned color = (sample & 0x100u) ? 0xfaf8f4u : 0x0b1815u;
+                uint32_t *dst, old;
+                if (!alpha)
+                    continue;
+                dst = g->b->hd + (size_t)iy * g->b->w * d + ix;
+                old = *dst;
+                *dst = 0xff000000u |
+                       (((color >> 16 & 255u) * alpha + (old >> 16 & 255u) * (255u - alpha)) / 255u) << 16 |
+                       (((color >> 8 & 255u) * alpha + (old >> 8 & 255u) * (255u - alpha)) / 255u) << 8 |
+                       (((color & 255u) * alpha + (old & 255u) * (255u - alpha)) / 255u);
+            }
+        commit_rect(g->b, l, t, r, bot);
+    }
+    free(g->pixels);
+    memset(g, 0, sizeof *g);
+}
+
+void hd_map_grid_contrast(void *bits, int x, int y, int w, int h, int radius_tile)
+{
+    Bitmap *b;
+    int d = hd_density, l, t, r, bot, ix, iy, edge;
+    double path[10], stroke = 0.56, limit = stroke * stroke;
+    unsigned strength;
+    if (!hd_art || !bits || w < 2 || h < 2 ||
+        !(b = bmp_of_bits(bits)) || b != grid_batch.b || !grid_batch.pixels)
+        return;
+    strength = radius_tile ? hd_radius_grid_strength(w) : 40u;
+    /* The pale radius may sample one native pixel beyond tile edges, but
+       neither category may escape the full/partial redraw clip. */
+    l = x - (radius_tile ? 1 : 0);
+    t = y - (radius_tile ? 1 : 0);
+    r = x + w + (radius_tile ? 1 : 0);
+    bot = y + h + (radius_tile ? 1 : 0);
+    if (l < grid_batch.l) l = grid_batch.l;
+    if (t < grid_batch.t) t = grid_batch.t;
+    if (r > grid_batch.r) r = grid_batch.r;
+    if (bot > grid_batch.bot) bot = grid_batch.bot;
+    if (l >= r || t >= bot)
+        return;
+    path[0] = x; path[1] = y + h / 2.0;
+    path[2] = x + w / 2.0; path[3] = y;
+    path[4] = x + w; path[5] = y + h / 2.0;
+    path[6] = x + w / 2.0; path[7] = y + h;
+    path[8] = path[0]; path[9] = path[1];
+    for (iy = t * d; iy < bot * d; iy++)
+        for (ix = l * d; ix < r * d; ix++) {
+            double px = (ix + .5) / d, py = (iy + .5) / d, best = limit;
+            unsigned a;
+            for (edge = 0; edge < 4; edge++) {
+                double z = seg_dist2(px, py, path[2 * edge], path[2 * edge + 1],
+                                     path[2 * edge + 2], path[2 * edge + 3]);
+                if (z < best)
+                    best = z;
+            }
+            if (best >= limit)
+                continue;
+            a = best < .12 ? strength : (unsigned)(strength * (limit - best) / (limit - .12));
+            if (!a)
+                continue;
+            /* Coverage union, not repeated source-over blending. The
+               pale radius has priority over a dark ordinary tile edge
+               at their shared boundary, independent of tile order. */
+            {
+                uint16_t sample = (uint16_t)(a | (radius_tile ? 0x100u : 0u));
+                uint16_t *stored = grid_batch.pixels +
+                    (size_t)(iy - grid_batch.t * d) * grid_batch.pitch +
+                    ix - grid_batch.l * d;
+                uint16_t old_sample = *stored;
+                if ((radius_tile && !(old_sample & 0x100u)) ||
+                    ((!!(old_sample & 0x100u) == !!radius_tile) &&
+                     a > (old_sample & 255u)))
+                    *stored = sample;
+                if (ix < grid_batch.minx) grid_batch.minx = ix;
+                if (iy < grid_batch.miny) grid_batch.miny = iy;
+                if (ix > grid_batch.maxx) grid_batch.maxx = ix;
+                if (iy > grid_batch.maxy) grid_batch.maxy = iy;
+            }
+        }
+}
+
 void hd_dc_chevron(DC *dc, double cx, double cy, int dir, unsigned int c, unsigned int face)
 {
     static const double up[6] = {-3.3, 1.3, 0, -1.9, 3.3, 1.3};
@@ -1055,7 +1288,7 @@ void hd_resource_loaded(void *bits, int id)
     if (whole)
         px = decode(pid) ? own = scaled_inside(a, whole, (int)a->w * d, b->h * d) : NULL;
     else
-        px = picture(pid, (int)a->w * d, b->h * d, 0);
+        px = picture(pid, (int)a->w * d, b->h * d, 0, NULL);
     if (!px)
         return;
     n = (size_t)a->w * d;
@@ -1090,6 +1323,16 @@ static Spr **bucket(const void *s)
 static const void *as_sprite;
 static Spr as_spr;
 static int sprite_mode;         /* hd_sprite_mode */
+/* H022: one explicitly scoped sprite, no image copies or cache entries. */
+static const void *field_sprite;
+static unsigned int field_opacity = 255;
+static unsigned int field_rgb_scale = 0xffffffu;
+void hd_field_overlay(const void *sprite, unsigned int opacity, unsigned int rgb_scale)
+{
+    field_sprite = sprite;
+    field_opacity = opacity > 255 ? 255 : opacity;
+    field_rgb_scale = rgb_scale & 0xffffffu;
+}
 
 static Spr *lookup(const void *s, unsigned handle)
 {
@@ -1322,14 +1565,41 @@ void hd_sprite_end(const void *s, unsigned handle, void *bits, int x, int y, int
             pw = fw;
             ph = fh;
         }
-        if (pw > 0 && ph > 0 && (px = picture(id, pw, ph, p->opaque))) {
+        if (pw > 0 && ph > 0 && (px = picture(id, pw, ph, p->opaque, NULL))) {
             if (sprite_mode == HD_SPRITES_GREY && tint < 0 && (grey = greyed(px, pw * ph)))
                 px = grey;
-            paint(b, px, pw, ph, px0, py0, pw, ph, clip[0] * d, clip[1] * d, clip[2] * d, clip[3] * d, tint);
+            if (hd_art && s == field_sprite && (field_opacity != 255 || field_rgb_scale != 0xffffffu))
+                paint_opacity(b, px, pw, ph, px0, py0, pw, ph, clip[0] * d, clip[1] * d,
+                              clip[2] * d, clip[3] * d, tint, field_opacity,
+                              sprite_mode == HD_SPRITES_GREY || tint >= 0 ? 0xffffffu : field_rgb_scale);
+            else
+                paint(b, px, pw, ph, px0, py0, pw, ph, clip[0] * d, clip[1] * d, clip[2] * d, clip[3] * d, tint);
             free(grey);
         }
     }
     commit_rect(b, drawn[0], drawn[1], drawn[2], drawn[3]);
+}
+
+/* B012 HD throne and preview: a scaled cached picture that has been
+ * PROVEN fully opaque can replace whole scanlines in one memcpy.  The source
+ * and destination have identical physical dimensions here (hd_picture),
+ * so no nearest-neighbor resampling or alpha blending is necessary.
+ * Transparency, including throne overlays and fade pieces, always uses
+ * the original paint() blending path.  Clipping matches paint(). */
+static void paint_solid_picture(Bitmap *b, const uint32_t *px, int w, int h, int x, int y)
+{
+    int l = x, t = y, r = x + w, bot = y + h;
+    int pitch = b->w * hd_density, row;
+    if (l < 0) l = 0;
+    if (t < 0) t = 0;
+    if (r > pitch) r = pitch;
+    if (bot > b->h * hd_density) bot = b->h * hd_density;
+    if (l >= r || t >= bot)
+        return;
+    for (row = t; row < bot; row++)
+        memcpy(b->hd + (size_t)row * pitch + l,
+               px + (size_t)(row - y) * w + (l - x),
+               (size_t)(r - l) * sizeof(uint32_t));
 }
 
 /* ---- pictures the game's side composes (hd.h: hd_picture) ---- */
@@ -1348,7 +1618,7 @@ int hd_picture(void *bits, const char *key, double x, double y, double w, double
 {
     Bitmap *b;
     const uint32_t *px;
-    int id, d = hd_density, l, t, pw, ph;
+    int id, d = hd_density, l, t, pw, ph, solid = 0;
     if (!hd_art || !(id = find(key)) || !(b = bmp_of_bits(bits)) || b->bpp != 8 || !plane(b) || w <= 0 || h <= 0)
         return 0;
     if (contain) {
@@ -1362,9 +1632,15 @@ int hd_picture(void *bits, const char *key, double x, double y, double w, double
     t = (int)floor(y * d + .5);
     pw = (int)floor((x + w) * d + .5) - l;
     ph = (int)floor((y + h) * d + .5) - t;
-    if (pw <= 0 || ph <= 0 || !(px = picture(id, pw, ph, 0)))
+    if (pw <= 0 || ph <= 0 || !(px = picture(id, pw, ph, 0, &solid)))
         return 0;
-    paint(b, px, pw, ph, l, t, pw, ph, 0, 0, b->w * d, b->h * d, -1);
+    if (solid) {
+        hd_picture_solid_copies++;
+        paint_solid_picture(b, px, pw, ph, l, t);
+    } else {
+        hd_picture_alpha_blends++;
+        paint(b, px, pw, ph, l, t, pw, ph, 0, 0, b->w * d, b->h * d, -1);
+    }
     return 1;
 }
 

@@ -618,6 +618,27 @@ void SpaceshipWindow::build_stats_text()
   return;
 }
 
+/* Copy one complete typewriter character.  The shared decoder keeps
+   UTF-8 labels intact while preserving byte-at-a-time legacy code pages. */
+static int spaceship_typewriter_copy_char(const unsigned char *text, int index,
+                                          unsigned char *char_buf, int capacity)
+{
+  int char_len;
+  int char_byte;
+  if (char_buf == 0 || capacity < 1)
+    return 0;
+  char_buf[0] = 0;
+  if (text == 0 || index < 0 || text[index] == 0 || capacity < 2)
+    return 0;
+  char_len = u8_len_at((const char *)text,-1,index);
+  if (char_len < 1 || char_len >= capacity)
+    return 0;
+  for (char_byte = 0; char_byte < char_len; char_byte++)
+    char_buf[char_byte] = text[index + char_byte];
+  char_buf[char_len] = 0;
+  return char_len;
+}
+
 /* 004d4fd1 auto */
 uint SpaceshipWindow::type_char(int allow_skip)
 
@@ -629,15 +650,17 @@ uint SpaceshipWindow::type_char(int allow_skip)
   u32 timer;
   u8 *char_ptr;
   int yBottom;
-  u8 char_buf[4];
+  int char_len;
+  u8 char_buf[6];
   tagRECT dirty_rect;
   
   if ((allow_skip == 0) || (metric = rand_range(0,1), metric == 0)) {
     font_handle = typing_font.get_handle();
     metric = font_measure_height(font_handle);
     win_flush_pending_msgs();
-    char_buf[0] = stats_text[type_index];
-    char_buf[1] = 0;
+    /* Draw and advance by one complete UTF-8 character. */
+    char_len = spaceship_typewriter_copy_char(stats_text,type_index,char_buf,
+                                               (int)sizeof char_buf);
     gfx_set_text_color_index(0xf9);
     if (typing_label_part == 0) {
       gfx_set_text_color_index(0xfe);
@@ -659,7 +682,7 @@ uint SpaceshipWindow::type_char(int allow_skip)
     if (stats_text[type_index] == ':') {
       typing_label_part = 0;
     }
-    type_index++;
+    type_index += char_len;
     while (stats_text[type_index] == '\n') {
       typing_label_part = 1;
       type_x = 10;
@@ -812,8 +835,12 @@ void SpaceshipWindow::play_launch_video()
   launch_video_player = (AviPlayer *)player;
   str_clear((char *)video_path);
   str_append((char *)video_path,(const char *)&str_civ2_video_launch_avi);
+#ifdef __wasm__
+  if(getenv("CIV2_T015_INDEPENDENT_MEDIA")) found=1;
+  else
+#endif
   found = file_resolve_path((const char *)video_path);
-  if (found != 0) {
+  if (found != 0 && launch_video_player != 0) {
     launch_video_player->create((const char*)&str_empty_136,0x800,0,0);
     launch_video_player->set_double_size(1);
     open_result = launch_video_player->open((const char *)video_path);
@@ -821,6 +848,9 @@ void SpaceshipWindow::play_launch_video()
       if (open_result == -0x7ffbfeac) {
         popup_game((const char *)&str_vfwnotregistered_6);
       }
+      launch_video_player->scalar_destruct(1);
+      launch_video_player=0;
+      snd_sync_music_option();
       return;
     }
     surface_wnd.window.hide();

@@ -88,6 +88,7 @@ static void put32(unsigned char *p, DWORD n)
 static void put16(unsigned char *p, WORD n)
 { p[0]=(unsigned char)n;p[1]=(unsigned char)(n>>8); }
 static int trial_extra_name(const char *base);
+static int selected_council_name(const char *base);
 static int hrld_id(const char *id)
 {
     static const char *const ids[] = { "HRLDAME", "HRLDAZT", "HRLDBAB", "HRLDCAR", "HRLDCEL", "HRLDCHI", "HRLDEGY", "HRLDENG", "HRLDFRE", "HRLDGER", "HRLDGRE", "HRLDIND", "HRLDJAP", "HRLDMON", "HRLDPER", "HRLDROM", "HRLDRUS", "HRLDSIO", "HRLDSPA", "HRLDVIK", "HRLDZUL" };
@@ -111,6 +112,8 @@ static int modern_name(const char *name,char id[16])
     if (!getenv("CIV2_T015_INDEPENDENT_MEDIA")) return 0;
     for(p=name;*p;p++) if(*p=='/'||*p=='\\') base=p+1;
     n=strlen(base);
+    if(getenv("CIV2_T025_COUNCIL_SHADOW") && selected_council_name(base)) return 0;
+    if(getenv("CIV2_T025_EXTENDED_MEDIA") && trial_extra_name(base)) return 0;
     if(n<5||n-4>=16||strcasecmp(base+n-4,".AVI")) return 0;
     if(getenv("CIV2_T027_HRLD_MEDIA")) {
         if(!hrld_avi_name(base)) return 0;
@@ -179,6 +182,17 @@ static int trial_extra_name(const char *base)
     return strlen(base)==12 && !strncasecmp(base,"WONDER",6) &&
            base[6]>='0' && base[6]<='2' && base[7]>='0' && base[7]<='9' &&
            (base[6]!='2' || base[7]<='7') && !strcasecmp(base+8,".AVI");
+}
+static int selected_council_name(const char *base)
+{
+    const char *era = getenv("CIV2_T025_COUNCIL_ERA");
+    const char *selected = !era || !strcmp(era,"0") ? "COUNCIL0.AVI" :
+                           !strcmp(era,"1") ? "COUNCIL1.AVI" :
+                           !strcmp(era,"2") ? "COUNCIL2.AVI" : NULL;
+    if (selected) return !strcasecmp(base,selected);
+    return era && !strcmp(era,"auto") &&
+        (!strcasecmp(base,"COUNCIL0.AVI") || !strcasecmp(base,"COUNCIL1.AVI") ||
+         !strcasecmp(base,"COUNCIL2.AVI"));
 }
 #endif
 

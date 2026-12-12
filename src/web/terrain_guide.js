@@ -2,6 +2,7 @@
 // TERRAIN1/TERRAIN2 sheets and the exact pinned HD pack already in IndexedDB.
 // Never downloads a second HD pack, modifies game files, or changes a save.
 import {packIndex, CHUNK, KEEP, prunePack, keepPruned} from './hdpack.js';
+import {productionHd} from './hdpack_production.js';
 
 export const TERRAIN_ROWS = [
     ['沙漠', 'Desert', '绿洲', 'Oasis', '沙漠石油', 'Desert Oil'],
@@ -119,6 +120,10 @@ async function classicSheets(store, urls) {
 // Read only the necessary four-MiB chunks of the already-cached/pruned HD
 // pack. Do not fetch the 250-MB original art pack from the network.
 export async function cachedHdReader(store) {
+    // T015 stores the verified pruned atlas in an additive key namespace.
+    // Prefer that exact cache; fall back to the legacy layout for older builds.
+    const production = await productionHd.cachedReader(store);
+    if (production) return production;
     let [meta, info] = await Promise.all([store.hdGet('pruned'), store.hdGet('info')]);
     if (!meta || !info || meta.sha256 !== info.sha256 || meta.at !== info.at ||
         !Number.isSafeInteger(meta.size) || meta.size <= 0)

@@ -999,6 +999,7 @@ export async function runGame(opts) {
 
     const wasi = makeWasi(fs, opts.args, opts.env, () => memory);
     const imports = {host, wasi_snapshot_preview1: wasi};
+    let code = 0;
     try {
     const wasm = await opts.wasm;
     const {instance} = wasm instanceof WebAssembly.Module ? {instance: await WebAssembly.instantiate(wasm, imports)}
@@ -1013,7 +1014,6 @@ export async function runGame(opts) {
         throw new Error('no memory for the module');
 
     // -- the run: _start, and again after each wait, until the game exits
-    let code = 0;
     const stats = opts.stats || {};
     stats.busyMs = 0;           // time in the game's code
     stats.resumes = 0;          // its stack wound back after a wait

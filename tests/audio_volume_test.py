@@ -1,4 +1,4 @@
-"""CIV2-T008 browser master-audio + city grid tint source contracts.
+"""CIV2-T008/T017 browser master+separate music/effects audio contracts.
 
 No original game files, HD pack, AudioContext or network required.
 """
@@ -17,23 +17,67 @@ class MasterAudioSourceContracts(unittest.TestCase):
         cls.volume = (ROOT / "src/web/audio_volume.js").read_text(encoding="utf-8")
         cls.grid = (ROOT / "src/platform/hd.c").read_text(encoding="utf-8")
         cls.build = (ROOT / "tools/build_web.py").read_text(encoding="utf-8")
+        cls.native_sound = (ROOT / "src/auto/sound.cpp").read_text(encoding="utf-8")
+        cls.platform_sound = (ROOT / "src/platform/sound.c").read_text(encoding="utf-8")
 
-    def test_every_native_web_audio_stream_uses_one_gain_bus(self):
-        self.assertEqual(self.host.count("src.connect(audioDestination());"), 2)
+    def test_native_audio_streams_are_routed_to_independent_channels(self):
+        self.assertEqual(self.host.count("src.connect(audioDestination('music'));"), 1)
+        self.assertEqual(self.host.count("src.connect(audioDestination('effects'));"), 1)
+        self.assertNotIn("src.connect(audioDestination());", self.host)
+        self.assertIn("musicGain = audio.createGain();", self.host)
+        self.assertIn("effectsGain = audio.createGain();", self.host)
+        self.assertIn("musicGain.connect(masterGain);", self.host)
+        self.assertIn("effectsGain.connect(masterGain);", self.host)
+        self.assertIn("musicGain?.disconnect();", self.host)
+        self.assertIn("effectsGain?.disconnect();", self.host)
         self.assertNotIn("src.connect(audio.destination);", self.host)
         self.assertIn("masterGain = audio.createGain();", self.host)
         self.assertIn("masterGain.connect(audio.destination);", self.host)
         self.assertIn("masterGain.gain.value = opts.audioVolume?.gain ?? 1;", self.host)
-        self.assertIn("opts.audioVolume.subscribe((gain)", self.host)
+        self.assertIn("opts.audioVolume.subscribe((master)", self.host)
+        self.assertIn("masterGain.gain.value = master;", self.host)
+        self.assertIn("musicGain.gain.value = opts.audioVolume.musicGain;", self.host)
+        self.assertIn("effectsGain.gain.value = opts.audioVolume.effectsGain;", self.host)
         self.assertIn("masterGain?.disconnect();", self.host)
         self.assertIn("audioVolume: browserAudio", self.page)
         self.assertIn("audioContext: introAudio", self.page)
 
+    def test_avi_advisor_wonder_and_opening_pcm_audio_uses_effects_not_music(self):
+        # AVI audio streams attach to the original waveOut mixing pipeline.
+        # The same waveOut path handles PCM effects; CD tracks alone go to
+        # the independent music bus. This source gate cannot prove playback.
+        self.assertIn("player->audio.attach_stream(avi_play.audio_stream[0]);",
+                      self.native_sound)
+        self.assertIn("AVIStreamRead(source->avi_stream,", self.native_sound)
+        self.assertIn("waveOutWrite(", self.native_sound)
+        self.assertIn("host_audio_queue(w->dev, hdr->lpData, hdr->dwBufferLength);",
+                      self.platform_sound)
+        self.assertIn("host_audio_queue(snd_dev, buf + data, len);",
+                      self.platform_sound)
+        self.assertIn("src.connect(audioDestination('effects'));", self.host)
+        self.assertIn("src.connect(audioDestination('music'));", self.host)
+
     def test_toolbar_controls_and_no_input_forwarding(self):
         for needle in ("id=\"audio-volume\"", 'type="range"', 'id="audio-mute"',
-                       'aria-pressed="false"', 'id="audio-level"'):
+                       'aria-pressed="false"', 'id="audio-level"',
+                       'id="audio-music"', 'id="audio-effects"', 'id="audio-mixer-panel"',
+                       'id="audio-mixer-toggle"', 'aria-expanded="false"'):
             self.assertIn(needle, self.html)
         self.assertIn("browserAudio.setLevel(", self.page)
+        self.assertIn("browserAudio.setMusicLevel(", self.page)
+        self.assertIn("browserAudio.setEffectsLevel(", self.page)
+        self.assertIn("setMixerOpen(", self.page)
+        self.assertIn("const mixerCompatible = typeof browserAudio.setMusicLevel === 'function'", self.page)
+        self.assertIn("Number.isFinite(browserAudio.musicLevel)", self.page)
+        self.assertIn("Number.isFinite(browserAudio.effectsLevel)", self.page)
+        self.assertIn("CIV2_T017_STALE_AUDIO_MODULE:", self.page)
+        self.assertIn("musicSlider.disabled = true;", self.page)
+        self.assertIn("effectsSlider.disabled = true;", self.page)
+        self.assertIn("if (!mixerCompatible) return;", self.page)
+        self.assertIn(".audio-mixer-panel[hidden] { display: none; }", self.html)
+        self.assertIn("musicGain.gain.value = opts.audioVolume.musicGain;", self.host)
+        self.assertIn("effectsGain.gain.value = opts.audioVolume.effectsGain;", self.host)
+        self.assertIn(".audio-mixer-panel", self.html)
         self.assertIn("browserAudio.setMuted(", self.page)
         self.assertIn("controls.addEventListener('keydown', (e) => e.stopPropagation())", self.page)
         self.assertIn("controls.addEventListener('keyup', (e) => e.stopPropagation())", self.page)

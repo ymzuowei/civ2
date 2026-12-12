@@ -8,6 +8,7 @@
 // (drawing, input, sound), and the stack is wound back to go on.
 
 import {makeWasi, ExitStatus} from './wasi.js';
+import {wasm32Offset, wasm32Bytes, wasm32Words, makeWasm32DataView} from './wasm32.js';
 import {makeNet} from './net.js';
 
 const EV = {NONE: 0, QUIT: 1, KEYDOWN: 2, KEYUP: 3, MOTION: 4, BUTTONDOWN: 5, BUTTONUP: 6, EXPOSED: 7, COMMAND: 8,
@@ -94,6 +95,36 @@ export function liveDesktopResize(search = '') {
 // Canvas presentation only; the game's logical desktop stays unchanged.
 // Integer mode preserves sharp pixel-art steps, fit mode uses the whole
 // available viewport at a uniform (possibly fractional) scale.
+// An opt-in larger original PC interface on big monitors. Change the
+// logical desktop density only at initial host_open_maximized_window; never
+// reflow it while an AVI/window animation is active. Explicit game scale
+// settings still take priority over this browser presentation preference.
+export function desktopUiScale(w, h, scale = 0, search = '') {
+    const normal = desktopScale(w, h, scale);
+    if (new URLSearchParams(search).get('ui') !== 'large' || scale > 0)
+        return normal;
+    const most = Math.min(Math.floor(w / 640), Math.floor(h / 480));
+    return Math.max(normal, most);
+}
+
+// A large original game UI still needs room for native city/advisor dialogs.
+// Increasing the integer UI scale without a minimum logical desktop can
+// reduce 1440p to only 480 lines, clipping original modal windows. Allocate
+// at least 800x560 logical pixels before fitting the canvas uniformly (the
+// resulting side bars are intentional). This runs only once at startup.
+export function initialDesktopGeometry(w, h, scale = 0, search = '') {
+    const k = desktopUiScale(w, h, scale, search);
+    // On sub-1080p/small screens no extra native UI scale is available.
+    // Preserve the original desktop rather than increasing its logical
+    // dimensions and unnecessarily shrinking the canvas.
+    const large = scale < 1 && k > 1 && new URLSearchParams(search).get('ui') === 'large';
+    return {
+        width: Math.max(large ? 800 : 0, Math.floor(w / k)),
+        height: Math.max(large ? 560 : 0, Math.floor(h / k)),
+        scale: k
+    };
+}
+
 export function canvasFitSize(w, h, vw, vh, dpr = 1, mode = 'integer') {
     const available = Math.min(Math.max(1, vw) / w, Math.max(1, vh) / h);
     const scale = mode === 'fit' || available < 1 ? available : Math.floor(available);
@@ -112,6 +143,39 @@ export function argbToRgba(src, dst, n) {
     }
 }
 
+// Only last-position hover updates are redundant.  Never merge across
+// key/click/wheel events, nor during a button-held drag.  Exported for the
+// media-free Node regression that protects menu and game input ordering.
+export function enqueueInput(queue, event, coalesceHover = false) {
+    if (coalesceHover && event[0] === EV.MOTION && queue.length && queue[queue.length - 1][0] === EV.MOTION) {
+        queue[queue.length - 1] = event;
+        return true;
+    }
+    queue.push(event);
+    return false;
+}
+
+// R019: AudioContext.resume() is asynchronous after the first user gesture.
+// A suspended context can still accept BufferSource scheduling. Its clock
+// remains frozen until resume, so queued AVI PCM must not be reported consumed.
+export function audioContextCanSchedule(context) {
+    return !!context && (context.state === 'running' || context.state === 'suspended');
+}
+
+export function queuedAudioBytes(context, d) {
+    if (!d || !audioContextCanSchedule(context))
+        return 0;
+    const left = d.end - context.currentTime;
+    // A sample-perfect queue can round to N + 1e-12 after adding an
+    // AudioContext.currentTime offset. Plain ceil() then reports one sample
+    // more than waveOut actually wrote; the C host once subtracted that
+    // from an unsigned total and falsely completed the whole AVI clip.
+    // Keep ceil's conservative not-yet-played meaning, but remove only
+    // sub-sample floating error (far smaller than a real sample period).
+    const frames = Math.max(0, Math.ceil(left * d.freq - 1e-7));
+    return frames * d.ch * (d.bits === 8 ? 1 : 2);
+}
+
 // ---- the run ----
 
 // opts: {wasm: ArrayBuffer|Response|WebAssembly.Module (or a promise of one), onFrame: called at the first frame, fs: MemFS, canvas, args, env, messageBox(icon, title, text, labels, ids,
@@ -119,8 +183,23 @@ export function argbToRgba(src, dst, n) {
 // relay: the network relay's address, or a function giving it (net.js; none: no network play),
 // onRelayUnreachable(relay): a network game's connection could not reach it}
 // -> the game's exit code
+import {createCouncilNativeTrial} from './council_native_trial.js';
+
 export async function runGame(opts) {
     const {canvas, fs} = opts;
+    const councilTrace = !!opts.councilTrace;
+    let councilTrial;
+    const councilStats=()=>{if(opts.stats&&councilTrial)opts.stats.councilShadow=councilTrial.stats();};
+    councilTrial=createCouncilNativeTrial(opts.councilClip||null,{onChange:councilStats,render:opts.councilRender===true});
+    opts.councilClip=null;
+    const closeCouncil=()=>{councilTrial.close();councilStats();};
+    const modern=opts.independentMedia||null;
+    councilStats();
+    const memoryTrace = !!opts.memoryTrace;
+    const perfTrace = !!opts.perfTrace;
+    let lastPerfSample = null;
+    let lastMemoryLog = 0;
+    let musicPlayCount = 0;
     const ctx = canvas.getContext('2d', {alpha: false});
     // (the game's text: Windows-1252, or its translation's code page)
     let latin = new TextDecoder('windows-1252');
@@ -128,25 +207,54 @@ export async function runGame(opts) {
         latin = new TextDecoder(opts.codepage || 'windows-1252');
     } catch (e) { /* (a code page the browser has not) */ }
     let exports, memory, asyncData = 0;
-    const dv = () => new DataView(memory.buffer);
+    const access = makeWasm32DataView(() => memory);
+    const dv = () => access;
     const cstr = (p) => {
         const m = new Uint8Array(memory.buffer);
-        let e = p;
-        while (m[e])
+        const start = wasm32Offset(p, 1, m.byteLength);
+        let e = start;
+        while (e < m.byteLength && m[e])
             e++;
-        return latin.decode(m.subarray(p, e));
+        if (e === m.byteLength)
+            throw new RangeError('Unterminated WASM32 text string');
+        return latin.decode(m.subarray(start, e));
     };
 
     // -- input: events queued for the game; a wait resolved by the next one
     const queue = [];
+    let openingActive = false;
+    const openingInput = type => [EV.KEYDOWN, EV.KEYUP, EV.CHAR, EV.MOTION, EV.BUTTONDOWN, EV.BUTTONUP, EV.WHEEL, EV.COMMAND].includes(type);
+    const inputTiming = {count: 0, total: 0, max: 0, coalesced: 0, queueHigh: 0};
     let waiter = null;
-    const push = (type, vk = 0, x = 0, y = 0, button = 0) => {
-        queue.push([type, vk, x, y, button]);
+    const push = (type, vk = 0, x = 0, y = 0, button = 0, coalesceHover = false) => {
+        if (openingActive && openingInput(type)) return;
+        const event = [type, vk, x, y, button];
+        // Preserve all down/up/drag/keyboard boundaries and their order.
+        // When no buttons are held, intermediate hover coordinates are
+        // obsolete if the previous queued event is another hover motion.
+        // This prevents high-rate mouse movement from delaying later menu
+        // clicks while the single-threaded WASM game is busy drawing.
+        const merged = enqueueInput(queue, event, coalesceHover && type === EV.MOTION);
+        if (perfTrace && merged)
+            inputTiming.coalesced++;
+        if (perfTrace) {
+            if (queue.length > inputTiming.queueHigh)
+                inputTiming.queueHigh = queue.length;
+            if (type === EV.BUTTONDOWN || type === EV.BUTTONUP || type === EV.KEYDOWN || type === EV.KEYUP)
+                event.queuedAt = performance.now();
+        }
         if (waiter)
             waiter();
     };
     const take = (out) => {
         const e = queue.shift();
+        if (perfTrace && e.queuedAt !== undefined) {
+            const lag = performance.now() - e.queuedAt;
+            inputTiming.count++;
+            inputTiming.total += lag;
+            if (lag > inputTiming.max)
+                inputTiming.max = lag;
+        }
         const v = dv();
         e.forEach((x, i) => v.setInt32(out + 4 * i, x, true));
         return 1;
@@ -213,7 +321,7 @@ export async function runGame(opts) {
     const button = (b) => (b === 0 ? 1 : b === 2 ? 2 : 3);
     canvas.addEventListener('pointermove', (e) => {
         const [x, y] = desktopXY(e);
-        push(EV.MOTION, 0, x, y);
+        push(EV.MOTION, 0, x, y, 0, e.buttons === 0);
     });
     canvas.addEventListener('pointerdown', (e) => {
         canvas.focus();
@@ -238,7 +346,7 @@ export async function runGame(opts) {
     }, {passive: false});
     const held = new Set();
     const key = (e, down) => {
-        if (e.metaKey || dialogOpen)
+        if (e.metaKey || dialogOpen || openingActive)
             return;         // the system's (Command) shortcuts; the message box's own keys
         // a letter beyond ASCII (the keyboard layout's: ĉ, é ...): the
         // character, not its key (the game maps it into its code page)
@@ -277,13 +385,93 @@ export async function runGame(opts) {
             return;
         const dst = new Uint32Array(image.data.buffer);
         if (stride === w * 4)
-            argbToRgba(new Uint32Array(memory.buffer, pixels, w * h), dst, w * h);
+            argbToRgba(wasm32Words(memory, pixels, w * h), dst, w * h);
         else
             for (let y = 0; y < h; y++)
-                argbToRgba(new Uint32Array(memory.buffer, pixels + y * stride, w), dst.subarray(y * w), w);
+                argbToRgba(wasm32Words(memory, pixels + y * stride, w), dst.subarray(y * w), w);
         ctx.putImageData(image, 0, 0);
-        if (opts.stats)
+        if (opts.stats) {
             opts.stats.memoryBytes = memory.buffer.byteLength;
+            opts.stats.memoryPeakBytes = Math.max(opts.stats.memoryPeakBytes || 0, opts.stats.memoryBytes);
+        }
+        if (memoryTrace && performance.now() - lastMemoryLog >= 60000) {
+            lastMemoryLog = performance.now();
+            // These live native allocations are intentionally separate from
+            // the WASM linear-memory high-water (which cannot shrink on free).
+            const gdiBytes = exports.plat_diag_bitmap_bytes?.();
+            const hdBytes = exports.plat_diag_hd_bytes?.();
+            const bitmapObjects = exports.plat_diag_bitmap_count?.();
+            const hdPlanes = exports.plat_diag_hd_planes?.();
+            const closedWindows = exports.plat_diag_closed_windows?.();
+            if (opts.stats)
+                Object.assign(opts.stats, {
+                    gdiBytesLive: gdiBytes, hdBytesLive: hdBytes,
+                    bitmapObjectsLive: bitmapObjects, hdPlanesLive: hdPlanes, closedWindows
+                });
+            console.info('civ2-memory-linear', {
+                atMs: Math.round(lastMemoryLog),
+                MiB: Math.round(memory.buffer.byteLength / 1048576),
+                peakMiB: Math.round((opts.stats?.memoryPeakBytes || memory.buffer.byteLength) / 1048576),
+                gdiMiB: gdiBytes === undefined ? null : Math.round(gdiBytes / 1048576),
+                hdPlaneMiB: hdBytes === undefined ? null : Math.round(hdBytes / 1048576),
+                bitmapObjects, hdPlanes, closedWindows,
+                musicPlays: musicPlayCount,
+                hdFrames: opts.stats?.hdFrames || 0
+            });
+        }
+        if (perfTrace) {
+            // One diagnostic sample per five seconds, NEVER per rendered frame.
+            // Native counters distinguish real HD composition time, JS host
+            // presentation, and each exact frame-skip gate without changing
+            // the game's timing, animation speed or frame pacing.
+            const at = performance.now();
+            if (!lastPerfSample || at - lastPerfSample.at >= 5000) {
+                const curr = {
+                    at,
+                    calls: exports.plat_diag_present_calls(),
+                    drawn: exports.plat_diag_present_drawn(),
+                    minimum: exports.plat_diag_present_min_interval_skips(),
+                    budget: exports.plat_diag_present_budget_skips(),
+                    unchanged: exports.plat_diag_present_unchanged_skips(),
+                    compose: exports.plat_diag_present_compose_us(),
+                    frameSync: exports.plat_diag_present_frame_sync_us(),
+                    host: exports.plat_diag_present_host_us(),
+                    opaque: exports.plat_diag_hd_picture_solid(),
+                    alpha: exports.plat_diag_hd_picture_alpha()
+                };
+                if (lastPerfSample) {
+                    // Exported native counters are wrapping u32 values.
+                    const diff = (key) => (curr[key] - lastPerfSample[key]) >>> 0;
+                    const frames = diff('drawn');
+                    const secs = (at - lastPerfSample.at) / 1000;
+                    const sample = {
+                        seconds: +secs.toFixed(1),
+                        presentedFps: +(frames / secs).toFixed(1),
+                        nativeComposeMs: frames ? +(diff('compose') / frames / 1000).toFixed(2) : null,
+                        nativeFrameSyncMs: frames ? +(diff('frameSync') / frames / 1000).toFixed(2) : null,
+                        browserHostMs: frames ? +(diff('host') / frames / 1000).toFixed(2) : null,
+                        presentCalls: diff('calls'),
+                        frames,
+                        minimumSkips: diff('minimum'),
+                        budgetSkips: diff('budget'),
+                        unchangedSkips: diff('unchanged'),
+                        inputEvents: inputTiming.count,
+                        inputQueueAvgMs: inputTiming.count ? +(inputTiming.total / inputTiming.count).toFixed(1) : null,
+                        inputQueueMaxMs: inputTiming.count ? +inputTiming.max.toFixed(1) : null,
+                        inputQueueHighWater: inputTiming.queueHigh,
+                        hoverCoalesced: inputTiming.coalesced,
+                        opaquePictureCopies: diff('opaque'),
+                        alphaPicturePaints: diff('alpha')
+                    };
+                    inputTiming.count = inputTiming.total = inputTiming.max = 0;
+                    inputTiming.queueHigh = inputTiming.coalesced = 0;
+                    if (opts.stats)
+                        opts.stats.nativePerf = sample;
+                    console.info('civ2-native-present', sample);
+                }
+                lastPerfSample = curr;
+            }
+        }
         if (opts.onFrame) {
             const f = opts.onFrame;
             opts.onFrame = null;
@@ -333,25 +521,79 @@ export async function runGame(opts) {
     }
 
     // -- sound: PCM queued on WebAudio sources, one after the other
-    let audio = null;
+    // A context created/resumed by a real click *before* starting the WASM
+    // game remains eligible for audible AVI playback after asynchronous load.
+    let audio = opts.audioContext || null;
     const devices = [null];
     function resumeAudio() {
         if (audio && audio.state === 'suspended')
             audio.resume();
     }
-    const audioOk = () => audio && audio.state === 'running';
     const music = {source: null, playing: false, token: 0};
+    // T017: three-stage mixer. Existing master mute/level remains a common
+    // bus; music (CD tracks) and effects (PCM waveOut and AVI soundtrack)
+    // have their own gain stages. Changing one never changes the other.
+    // Gain nodes are created lazily after the existing user gesture path.
+    let masterGain = null, musicGain = null, effectsGain = null;
+    let unsubscribeVolume = () => {};
+    function audioDestination(channel = 'effects') {
+        if (!audio)
+            return null;
+        if (!masterGain) {
+            masterGain = audio.createGain();
+            masterGain.gain.value = opts.audioVolume?.gain ?? 1;
+            masterGain.connect(audio.destination);
+            if (opts.audioVolume)
+                unsubscribeVolume = opts.audioVolume.subscribe((master) => {
+                    masterGain.gain.value = master;
+                    if (musicGain)
+                        musicGain.gain.value = opts.audioVolume.musicGain;
+                    if (effectsGain)
+                        effectsGain.gain.value = opts.audioVolume.effectsGain;
+                });
+        }
+        if (channel === 'music') {
+            if (!musicGain) {
+                musicGain = audio.createGain();
+                musicGain.gain.value = opts.audioVolume?.musicGain ?? 1;
+                musicGain.connect(masterGain);
+            }
+            return musicGain;
+        }
+        if (!effectsGain) {
+            effectsGain = audio.createGain();
+            effectsGain.gain.value = opts.audioVolume?.effectsGain ?? 1;
+            effectsGain.connect(masterGain);
+        }
+        return effectsGain;
+    }
 
     // -- network play: through the relay (opts.relay: 'ws://host:port')
     const net = makeNet(opts.relay, globalThis.WebSocket, opts.onRelayUnreachable);
 
+    // Explicit loopback replay diagnostics only; never exposed in normal sessions.
+    const t015MediaStats = globalThis.window?.civ2TestStandaloneMedia === true && opts.stats ?
+        (opts.stats.t015IndependentMedia = {openingStarted:0,openingVideoFrames:0,openCalls:0,frameCalls:0,audioCalls:0,audioBytes:0}) : null;
     // -- the module's imports
     const host = {
         host_init: () => 1,
-        host_quit: () => {},
+        host_quit: ()=>{closeCouncil();modern?.close();},
+        host_modern_close: ()=>modern?.close(),
+        host_modern_audio: (offset,ptr,len)=>{
+            try{
+                const ok=!!modern?.audio(offset>>>0,wasm32Bytes(memory,ptr,len));
+                if(ok&&t015MediaStats){t015MediaStats.audioCalls++;t015MediaStats.audioBytes+=(len>>>0);}
+                return ok?1:0;
+            }catch{return 0;}
+        },
+        host_council_close: closeCouncil,
+        host_council_take: (frame,width,height,ptr,len) => {
+            try{return councilTrial.take(frame>>>0,width>>>0,height>>>0,wasm32Bytes(memory,ptr,len))?1:0;}
+            catch(_){return 0;}
+        },
         host_base_path: (buf, size) => {
             if (size)
-                new Uint8Array(memory.buffer)[buf] = 0;
+                wasm32Bytes(memory, buf, 1)[0] = 0;
             return 0;
         },
         host_open_window: (w, h) => {
@@ -364,12 +606,12 @@ export async function runGame(opts) {
                 cw = 1024;
                 ch = 768;
             }
-            const k = desktopScale(cw, ch, scale);
-            setDesktop(Math.floor(cw / k), Math.floor(ch / k));
+            const size = initialDesktopGeometry(cw, ch, scale, window.location.search);
+            setDesktop(size.width, size.height);
             follows = true;
             dv().setInt32(pw, screenW, true);
             dv().setInt32(ph, screenH, true);
-            return k;
+            return size.scale;
         },
         host_open_native_window: () => 0,
         host_display_size: (pw, ph) => {
@@ -427,8 +669,9 @@ export async function runGame(opts) {
             if (msg && size > 0) {
                 const text = new TextEncoder().encode(state < 0 ? '@hd.err.no_site_art' : '');
                 const n = Math.min(text.length, size - 1);
-                new Uint8Array(memory.buffer).set(text.subarray(0, n), msg);
-                new Uint8Array(memory.buffer)[msg + n] = 0;
+                const out = wasm32Bytes(memory, msg, size);
+                out.set(text.subarray(0, n));
+                out[n] = 0;
             }
             return state;
         },
@@ -436,7 +679,7 @@ export async function runGame(opts) {
         host_cursor_system: (kind) => cursorSlot({css: SYSTEM_CURSORS[kind] || 'default'}),
         host_cursor_image: (argb, w, h, x, y) => {
             const rgba = new Uint8ClampedArray(w * h * 4);
-            const src = new Uint32Array(memory.buffer, argb, w * h), dst = new Uint32Array(rgba.buffer);
+            const src = wasm32Words(memory, argb, w * h), dst = new Uint32Array(rgba.buffer);
             for (let i = 0; i < w * h; i++) {
                 const p = src[i];
                 dst[i] = (p & 0xff00ff00) | ((p & 0xff) << 16) | ((p >>> 16) & 0xff);
@@ -475,14 +718,19 @@ export async function runGame(opts) {
         },
         host_audio_queue: (dev, data, len) => {
             const d = devices[dev];
-            // (without a running context nothing would play, nor ever be done)
-            if (!d || !audioOk())
+            // Preserve AVI PCM during the asynchronous first-gesture resume.
+            // BufferSource nodes remain scheduled while the AudioContext clock is
+            // suspended; dropping them makes waveOut falsely report completion.
+            if (!d || !audioContextCanSchedule(audio))
                 return;
+            if (councilTrace && audio.state === 'suspended')
+                console.info('council-trace webaudio-queued-suspended',
+                    {dev, atMs: Math.round(performance.now())});
             const bps = d.bits === 8 ? 1 : 2, frames = Math.floor(len / (bps * d.ch));
             if (!frames)
                 return;
             const buf = audio.createBuffer(d.ch, frames, d.freq);
-            const bytes = new Uint8Array(memory.buffer, data, frames * bps * d.ch);
+            const bytes = wasm32Bytes(memory, data, frames * bps * d.ch);
             const words = bps === 2 ? new Int16Array(bytes.slice().buffer) : null;
             for (let c = 0; c < d.ch; c++) {
                 const out = buf.getChannelData(c);
@@ -491,7 +739,15 @@ export async function runGame(opts) {
             }
             const src = audio.createBufferSource();
             src.buffer = buf;
-            src.connect(audio.destination);
+            src.connect(audioDestination('effects'));
+            // Late PCM scheduling can result when synchronous WASM seeks
+            // hold the page thread while the WebAudio clock keeps advancing.
+            // Log time metadata only, never copyrighted audio content.
+            if (councilTrace && d.end > 0 && audio.currentTime - d.end > 0.05)
+                console.info('council-trace webaudio-queue-gap', {
+                    dev, gapMs: Math.round((audio.currentTime - d.end) * 1000),
+                    atMs: Math.round(performance.now())
+                });
             const at = Math.max(audio.currentTime, d.end);
             src.start(at);
             d.end = at + buf.duration;
@@ -500,10 +756,7 @@ export async function runGame(opts) {
         },
         host_audio_queued: (dev) => {
             const d = devices[dev];
-            if (!d || !audioOk())
-                return 0;
-            const left = d.end - audio.currentTime;
-            return left > 0 ? Math.ceil(left * d.freq) * d.ch * (d.bits === 8 ? 1 : 2) : 0;
+            return queuedAudioBytes(audio, d);
         },
         host_audio_clear: (dev) => {
             const d = devices[dev];
@@ -523,14 +776,20 @@ export async function runGame(opts) {
             if (!audio)
                 return 0;
             const token = ++music.token;
-            const bytes = new Uint8Array(memory.buffer, file, len).slice();
+            const bytes = wasm32Bytes(memory, file, len).slice();
+            musicPlayCount++;
+            if (memoryTrace)
+                console.info('civ2-memory-music', {
+                    play: musicPlayCount, inputBytes: len >>> 0,
+                    wasmMiB: Math.round(memory.buffer.byteLength / 1048576)
+                });
             music.playing = true;
             audio.decodeAudioData(bytes.buffer).then((buf) => {
                 if (token !== music.token)
                     return;
                 const src = audio.createBufferSource();
                 src.buffer = buf;
-                src.connect(audio.destination);
+                src.connect(audioDestination('music'));
                 src.onended = () => {
                     if (token === music.token)
                         music.playing = false;
@@ -556,9 +815,9 @@ export async function runGame(opts) {
             if (size <= 0)
                 return 0;
             const b = new TextEncoder().encode(net.localAddr()).subarray(0, size - 1);
-            const m = new Uint8Array(memory.buffer);
-            m.set(b, buf);
-            m[buf + b.length] = 0;
+            const out = wasm32Bytes(memory, buf, size);
+            out.set(b);
+            out[b.length] = 0;
             return b.length;
         },
         host_net_udp_open: (port) => net.udpOpen(port),
@@ -576,12 +835,12 @@ export async function runGame(opts) {
         },
         host_net_tcp_connect: (h, ip, port) => net.tcpConnect(h, ip >>> 0, port),
         host_net_tcp_state: (h) => net.tcpState(h),
-        host_net_tcp_send: (h, p, n) => net.tcpSend(h, new Uint8Array(memory.buffer, p, n)),
+        host_net_tcp_send: (h, p, n) => net.tcpSend(h, wasm32Bytes(memory, p, n)),
         host_net_tcp_recv: (h, p, n) => {
             const r = net.tcpRecv(h, n);
             if (typeof r === 'number')
                 return r;
-            new Uint8Array(memory.buffer).set(r, p);
+            wasm32Bytes(memory, p, r.length).set(r);
             return r.length;
         },
         host_net_close: (h) => net.close(h),
@@ -608,6 +867,58 @@ export async function runGame(opts) {
         while (performance.now() < end);
     };
     const blocking = {
+        host_modern_open: (id,ptr)=>{
+            if(!modern)return 0;
+            try{
+                const name=cstr(id);
+                return modern.open(name).then(info=>()=> {
+                    if(info===null)return 2; /* exact allow-listed legacy fallback */
+                    if(!info)return 0;
+                    try{
+                        wasm32Words(memory,ptr,info.length).set(info);
+                        if(t015MediaStats)t015MediaStats.openCalls++;
+                        return 1;
+                    }
+                    catch{modern.close();return 0;}
+                },()=>()=>0);
+            }catch{return 0;}
+        },
+        host_modern_frame: (frame,ptr,len)=>{
+            if(!modern)return 0;
+            return modern.frame(frame>>>0).then(result=>()=> {
+                if(result?.empty)return 2;
+                if(!result?.rgba||result.rgba.byteLength!==(len>>>0))return 0;
+                try{
+                    wasm32Bytes(memory,ptr,len).set(result.rgba);
+                    if(t015MediaStats)t015MediaStats.frameCalls++;
+                    return 1;
+                }catch{return 0;}
+            },()=>()=>0);
+        },
+        host_council_open: (ptr, len) => {
+            if (!councilTrial.available()) return 0;
+            try {
+                return councilTrial.open(wasm32Bytes(memory, ptr, len)).then(ok => () => {councilStats();return ok?1:0;});
+            } catch (_) { councilTrial.close(); return 0; }
+        },
+        host_council_frame: (frame,last,width,height) => {
+            const ok=councilTrial.schedule(frame>>>0,last>>>0,width>>>0,height>>>0);
+            councilStats();
+            return ok?1:0;
+        },
+        host_opening_video: () => {
+            if (typeof opts.openingVideo !== 'function' || openingActive) return 0;
+            openingActive = true;
+            const discardInput = () => {
+                for (let i = queue.length - 1; i >= 0; i--) if (openingInput(queue[i])) queue.splice(i, 1);
+                held.clear();
+            };
+            discardInput();
+            return Promise.resolve().then(() => opts.openingVideo(() => ({rect: canvas.getBoundingClientRect(), width: screenW, height: screenH}))).catch(() => 0).then(result => () => {
+                discardInput(); openingActive = false; canvas.focus();
+                return result === 1 || result === 2 ? result : 0;
+            });
+        },
         host_poll_event: (out) => {
             if (queue.length)
                 return take(out);
@@ -670,6 +981,8 @@ export async function runGame(opts) {
 
     const wasi = makeWasi(fs, opts.args, opts.env, () => memory);
     const imports = {host, wasi_snapshot_preview1: wasi};
+    let code = 0;
+    try {
     const wasm = await opts.wasm;
     const {instance} = wasm instanceof WebAssembly.Module ? {instance: await WebAssembly.instantiate(wasm, imports)}
         : wasm instanceof Response
@@ -683,10 +996,10 @@ export async function runGame(opts) {
         throw new Error('no memory for the module');
 
     // -- the run: _start, and again after each wait, until the game exits
-    let code = 0;
     const stats = opts.stats || {};
     stats.busyMs = 0;           // time in the game's code
     stats.resumes = 0;          // its stack wound back after a wait
+    let councilLongTasks = 0;  // bounded metadata-only diagnostics, opt-in
     for (;;) {
         const t = performance.now();
         try {
@@ -696,9 +1009,21 @@ export async function runGame(opts) {
                 code = e.code;
                 break;
             }
+            if (opts.stats)
+                opts.stats.memoryCrashBytes = memory.buffer.byteLength;
+            if (memoryTrace)
+                console.warn('civ2-memory-crash', {
+                    MiB: Math.round(memory.buffer.byteLength / 1048576),
+                    kind: e.name
+                });
             throw e;
         } finally {
-            stats.busyMs += performance.now() - t;
+            const busy = performance.now() - t;
+            stats.busyMs += busy;
+            if (councilTrace && busy >= 50 && councilLongTasks++ < 40)
+                console.info('council-trace wasm-block', {
+                    busyMs: Math.round(busy), atMs: Math.round(performance.now())
+                });
         }
         if (exports.asyncify_get_state() !== 1)
             break;              // returned from main
@@ -708,6 +1033,13 @@ export async function runGame(opts) {
         lastYield = performance.now();
         exports.asyncify_start_rewind(asyncData);
     }
-    host.host_music_stop();
+    } finally {
+        councilTrial.dispose();councilStats();modern?.dispose();
+        host.host_music_stop();
+        unsubscribeVolume();
+        musicGain?.disconnect();
+        effectsGain?.disconnect();
+        masterGain?.disconnect();
+    }
     return code;
 }

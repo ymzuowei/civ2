@@ -2770,6 +2770,17 @@ int __cdecl avi_decode_frame(AviPlayer *player,int decode_flags)
     if ((player->transparent != 0) && (decode_flags == 0)) {
       player->backdrop.DibSurface::blit(player,(RECT *)&avi_blit_union_left_block.avi_blit_union_left,(RECT *)&avi_blit_union_left_block.avi_blit_union_left);
     }
+    // Complete natural playback before attempting an out-of-range AVI read.
+    if (((uint)player->end_frame < (uint)player->cur_frame) && (avi_play.playing != 0)) {
+      if (player->loop == 0) {
+        avi_play_pause(player);
+        player->call_end_callback();
+      } else {
+        avi_seek_frame(player,player->start_frame,0);
+        avi_play_start(player);
+      }
+      return 0;
+    }
     result = AVIStreamRead(avi_play.video_stream[0],player->cur_frame,1,avi_play.frame_buffer,
                             avi_play.frame_buffer_size,&bytes_read,0);
     if (result == 0) {

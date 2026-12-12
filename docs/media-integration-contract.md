@@ -75,3 +75,17 @@ HRLD is a separate media family, not an implicit extension of the V3/V4 standalo
 ## Definition of done
 
 A media family is **implemented** when G1–G8 pass, **manually accepted** when G9 also passes, and **released** only when the accepted commits and pinned assets are present in the designated release branch and Hosted artifact.
+
+## Native HRLD/ZMSK integration status (2026-12-12)
+
+The integration candidate now contains the Native HRLD path and paired ZMSK renderer:
+
+- The virtual-file admission is restricted to the 21 known HRLD leader IDs and requires both `CIV2_T015_INDEPENDENT_MEDIA` and `CIV2_T027_HRLD_MEDIA`. No global file resolver rule was relaxed.
+- A physical installed HRLD AVI is preferred when present. The virtual provider is used only when the physical file is absent; missing or invalid virtual media fails closed.
+- The existing three-argument `host_modern_frame(frame, rgba, bytes)` ABI is unchanged. HRLD uses a separate three-argument `host_hrld_frame(frame, rgba, mask)` import.
+- ZMSK is transferred as a separate one-byte-per-pixel plane (1 = transparent, 0 = opaque). Native compositing applies it in both regular and HD-smoothed rendering paths; it is not encoded into RGBA alpha.
+- The browser reader validates the HRLD package pin, MP4 metadata, per-clip payload hashes, ZMSK dimensions, frame count, offsets, and decompressed mask length. The diagnostic entry is loopback-only (`?hrld=1`).
+
+Automated validation on the Native T027 integration commit passed: web unit suite, host teardown lifecycle, T025 Native integration contracts, T027 HRLD/ZMSK contract, WASM C build, and browser module manifest.
+
+**Still required before product acceptance:** generate/verify the real owner-local HRLD package through the loopback route, then manually confirm envoy playback, transparency against the underlying diplomacy scene, frame synchronization, natural EOF, close/dispose, and regression-free Council/Wonder playback. The diagnostic query remains opt-in until that manual acceptance is complete.

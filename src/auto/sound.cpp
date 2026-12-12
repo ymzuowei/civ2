@@ -2766,6 +2766,10 @@ int __cdecl avi_decode_frame(AviPlayer *player,int decode_flags)
                             avi_play.frame_buffer_size,&bytes_read,0);
     if (result == 0) {
       player->src_format.size_image = bytes_read;
+#ifdef __wasm__
+      plat_council_render_begin(avi_play.video_stream[0], player->cur_frame,
+          decode_flags == 0 && player->transparent == 0);
+#endif
       if (player->double_size == 0) {
         y_dst = 0;
         x_dst = 0;
@@ -2788,10 +2792,21 @@ int __cdecl avi_decode_frame(AviPlayer *player,int decode_flags)
         player->dst_format.height = player->dst_format.height >> 1;
         player->dst_format.width = player->dst_format.width >> 1;
       }
+#ifdef __wasm__
+      plat_council_render_end();
+#endif
       if ((result != 0) && (result != 1)) {
         wsprintfA(message,str_icdecompressex_returned_ld,result);
         MessageBoxA((HWND)0x0,message,str_get_frame,0);
       }
+#ifdef __wasm__
+      /* Shadow only: retain legacy decoder and visible result. */
+      if (result == 0 && decode_flags == 0 && player->transparent == 0 &&
+          getenv("CIV2_T025_COUNCIL_SHADOW")) {
+        plat_council_shadow_frame(avi_play.video_stream[0],player->cur_frame,
+            player->end_frame,avi_play.frame_width,avi_play.frame_height);
+      }
+#endif
       if ((player->cue_frame != 0) &&
          (player->cue_frame == player->cur_frame)) {
         player->cue_frame = 0;

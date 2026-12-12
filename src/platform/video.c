@@ -251,19 +251,33 @@ HRESULT WINAPI AVIFileOpenA(PAVIFILE *pf, LPCSTR name, UINT mode, LPCLSID handle
         council_open_at = GetTickCount();
     (void)mode; (void)handler;
     *pf = 0;
+    f = NULL;
 #ifdef __wasm__
     char modern_id[16];
     if(modern_name(name,modern_id)){
-        if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-open id=%s\\n",modern_id);
-        HRESULT modern_result=modern_open(pf,modern_id);
-        if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-open-result id=%s hr=%08lx\\n",modern_id,(unsigned long)modern_result);
-        if(modern_result!=AVIERR_NODATA) return modern_result;
-        /* Only the explicitly classified, not-yet-converted exceptions may
-           reach the original file parser. Missing/bad converted media fails closed. */
+        if(hrld_id(modern_id)){
+            /* Preserve a real installed AVI; use the virtual bridge only when absent. */
+            plat_host_path(name,host,sizeof host,0);
+            f=fopen(host,"rb");
+            if(!f){
+                HRESULT modern_result=modern_open(pf,modern_id);
+                if(getenv("CIV2_LOG_VIDEO")) plat_log("t027-hrld-open-result id=%s hr=%08lx\\n",modern_id,(unsigned long)modern_result);
+                return modern_result;
+            }
+        }else{
+            if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-open id=%s\\n",modern_id);
+            HRESULT modern_result=modern_open(pf,modern_id);
+            if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-open-result id=%s hr=%08lx\\n",modern_id,(unsigned long)modern_result);
+            if(modern_result!=AVIERR_NODATA) return modern_result;
+            /* Only the explicitly classified, not-yet-converted exceptions may
+               reach the original file parser. Missing/bad converted media fails closed. */
+        }
     }
 #endif
-    plat_host_path(name, host, sizeof host, 0);
-    f = fopen(host, "rb");
+    if(!f){
+        plat_host_path(name, host, sizeof host, 0);
+        f = fopen(host, "rb");
+    }
     if (!f) {
         plat_log("AVIFileOpen(%s): cannot open %s\n", name, host);
         return AVIERR_FILEOPEN;

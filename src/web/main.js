@@ -1055,7 +1055,7 @@ async function play(store) {
         await window.civ2Test(fs, env);
     let code, councilClip=null, openingPair=null;
     let bundled=false;
-    const mediaPack=mediaPack;
+    const mediaPack=query.get('mediaPack');
     const councilRender = automaticMedia || query.get('councilRender') === '1';
     const councilEra=query.get('councilEra')??(['2','3'].includes(mediaPack)?'auto':'0');
     try {

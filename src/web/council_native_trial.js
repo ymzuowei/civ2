@@ -1,6 +1,6 @@
 // Explicit loopback-only Council0 WebCodecs shadow owner; legacy DIB stays visible.
 import {createCouncilHostBridge} from './council_host_bridge.js';
-import {validateSparseSlots,sparseSourceMatches} from './council_frame_provider.js';
+import {validateSparseSlots,sparseSourceMatches,densePictureTable} from './council_frame_provider.js';
 const shaOK=x=>typeof x==="string"&&/^[a-f0-9]{64}$/.test(x);
 const hex=x=>Array.from(new Uint8Array(x),b=>b.toString(16).padStart(2,"0")).join("");
 export function createCouncilNativeTrial(input,{makeBridge=createCouncilHostBridge,
@@ -59,6 +59,7 @@ export function createCouncilNativeTrial(input,{makeBridge=createCouncilHostBrid
             if(clip.sparseSlots){
                 sparse=validateSparseSlots(clip.sparseSlots,clip.table);
                 if(!sparseSourceMatches(source,sparse)){fail('SPARSE_SOURCE_MAP');close();return false;}
+                clip={...clip,table:densePictureTable(sparse,clip.table)};
             }
             source=null;
             const owner=makeBridge();

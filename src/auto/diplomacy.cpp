@@ -1,6 +1,7 @@
 /* The game, diplomacy and treaties: functions translated from the original
  * (tools/gen_c.py, now edited directly), in address order. */
 #include "auto_common.h"
+#include <stdlib.h>
 #include "hd_game.h"
 
 /* 00448cc0 auto */
@@ -5058,6 +5059,16 @@ i32 DiploLeaderWindow::init_portrait()
 }
 
 /* 00495e0c auto */
+static int hrld_leader_media_id(const char *stem)
+{
+    static const char *const ids[] = { "HRLDAME", "HRLDAZT", "HRLDBAB", "HRLDCAR", "HRLDCEL", "HRLDCHI", "HRLDEGY", "HRLDENG", "HRLDFRE", "HRLDGER", "HRLDGRE", "HRLDIND", "HRLDJAP", "HRLDMON", "HRLDPER", "HRLDROM", "HRLDRUS", "HRLDSIO", "HRLDSPA", "HRLDVIK", "HRLDZUL" };
+    size_t i;
+    if (!stem || strlen(stem) != 7) return 0;
+    for (i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i)
+        if (!strcmp(stem, ids[i])) return 1;
+    return 0;
+}
+
 i8 DiploLeaderWindow::init_video()
 
 {
@@ -5082,6 +5093,11 @@ i8 DiploLeaderWindow::init_video()
   str_append((char *)video_path,(const char *)file_stem);
   str_append((char *)video_path,(const char *)&str_avi);
   found = file_resolve_path((const char *)video_path);
+#ifdef __wasm__
+  /* Admit only trusted HRLD virtual IDs; do not alter global path resolution. */
+  if (found == 0 && getenv("CIV2_T015_INDEPENDENT_MEDIA") &&
+      hrld_leader_media_id((const char *)file_stem)) found = 1;
+#endif
   if (found == 0) {
     result = 0;
   }

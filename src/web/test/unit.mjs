@@ -130,6 +130,42 @@ assert.equal(await resumeOpeningAudioContext(stalledAudio, 1), false);
 assert.equal(await resumeOpeningAudioContext({state: 'closed'}), false);
 const startupSource = readFileSync(new URL('../main.js', import.meta.url), 'utf8');
 assert.match(startupSource, /env\.CIV2_SKIP_OPENING = '1'/);
+// T015 independent media and T025 Council Shadow are separate opt-in paths.
+// Both host ABIs must coexist; neither may replace the other's lifecycle.
+assert.match(startupSource, /readIndependentDirectory/);
+assert.match(startupSource, /createIndependentPlayer/);
+assert.match(startupSource, /CIV2_T015_INDEPENDENT_MEDIA/);
+assert.match(startupSource, /const localStandalone =/);
+const hostBridgeSource = readFileSync(new URL('../host.js', import.meta.url), 'utf8');
+for (const name of ['host_modern_open', 'host_modern_close', 'host_modern_audio', 'host_modern_frame'])
+    assert.match(hostBridgeSource, new RegExp(name));
+const nativeHeader = readFileSync(new URL('../../host/host.h', import.meta.url), 'utf8');
+const nativeVideo = readFileSync(new URL('../../platform/video.c', import.meta.url), 'utf8');
+for (const name of ['host_modern_open', 'host_modern_close', 'host_modern_audio', 'host_modern_frame'])
+    assert.match(nativeHeader, new RegExp(name));
+assert.match(nativeVideo, /MODERN_FCC/);
+assert.match(nativeVideo, /host_modern_frame/);
+assert.match(nativeVideo, /draw_frame\(c, &fr, d, c->render_pixels\)/);
+assert.match(nativeVideo, /draw_frame\(c, &fr, d, NULL\)/);
+for (const name of ['host_council_open', 'host_council_frame', 'host_council_close', 'host_council_take'])
+    assert.match(nativeHeader, new RegExp(name));
+for (const name of ['host_council_open', 'host_council_frame', 'host_council_close', 'host_council_take']) {
+    assert.match(nativeVideo, new RegExp(name));
+    assert.match(hostBridgeSource, new RegExp(name));
+}
+assert.match(startupSource, /councilShadow/);
+assert.match(startupSource, /chooseLocalCouncilShadow/);
+assert.match(hostBridgeSource, /createCouncilNativeTrial/);
+// T025 provider teardown must cover WASM setup and every game-loop exit, including throws.
+const wasmSetup = hostBridgeSource.indexOf('const wasm = await opts.wasm;');
+const cleanupFinally = hostBridgeSource.lastIndexOf('} finally {');
+assert.ok(wasmSetup >= 0 && cleanupFinally > wasmSetup);
+const teardown = hostBridgeSource.slice(cleanupFinally, hostBridgeSource.indexOf('\n    }', cleanupFinally));
+assert.match(teardown, /councilTrial\.dispose\(\)/);
+assert.match(teardown, /host\.host_music_stop\(\)/);
+assert.match(hostBridgeSource, /host_quit: \(\) => \{ independentMedia\?\.close\(\); closeCouncil\(\); \}/);
+assert.match(hostBridgeSource, /const closeCouncil=\(\)=>\{councilTrial\.close\(\);councilStats\(\);\}/);
+assert.match(startupSource, /independentMedia\?\.dispose\(\)/);
 assert.match(startupSource, /const hdMovieOptIn = hdArtAvailable && introNeedsGesture/);
 assert.match(startupSource, /if \(hdMovieOptIn\)\s+env\.CIV2_BROWSER_HD_OPENING = '1'/);
 assert.match(startupSource, /hdMovieOptIn,/);
@@ -783,3 +819,12 @@ assert.equal(createAudioVolume({
 }
 
 console.log('src/web unit tests passed');
+
+
+// CIV2-T015 focused independent-media acceptance modules.
+await import('./opening_native.mjs');
+await import('./council_local_pair.mjs');
+await import('./standalone_media.mjs');
+await import('./council_host_bridge.mjs');
+await import('./council_native_trial.mjs');
+

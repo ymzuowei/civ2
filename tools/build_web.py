@@ -74,6 +74,8 @@ ASYNC_IMPORTS = ['host.host_wait_event', 'host.host_poll_event', 'host.host_dela
                  'host.host_restart']
 PAGE = ['index.html', 'main.js', 'host.js', 'wasi.js', 'store.js', 'zip.js', 'saves.js', 'setup_run.js',
         'setup_worker.js', 'net.js', 'hdpack.js', 'options.js', 'i18n.js', 'locale.js',
+        'council_local_pair.js', 'council_frame_provider.js', 'opening_native.js', 'opening_trial.js',
+        'standalone_media.js', 'council_host_bridge.js', 'council_native_trial.js', 'council_range_provider.js',
         'graphics_choice.js', 'audio_volume.js', 'toolbar.js']
 FONTS = ['fonts_win.bin', 'fonts_win_aa.bin']
 

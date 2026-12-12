@@ -4,6 +4,9 @@
 import {MemFS} from './wasi.js';
 import {GRAPHICS_PREFERENCE_KEY, resolveGraphicsPreference, graphicsFromQuery, hdArg} from './graphics_choice.js';
 import {runGame} from './host.js';
+import {hostedMediaPin,hostedAudioPin,openLocalRangePack,chooseCouncilSource,chooseLocalCouncilShadow,chooseLocalMediaPack} from './council_local_pair.js';
+import {chooseOpeningSource} from './opening_native.js';
+import {readIndependentDirectory,createIndependentPlayer} from './standalone_media.js';
 import {createAudioVolume, audioLabels} from './audio_volume.js';
 import {createToolbarCollapse, toolbarLabels} from './toolbar.js';
 import {openStore} from './store.js';
@@ -287,7 +290,10 @@ function savesStatus(s) {
 async function exportClicked(store) {
     try {
         if (running)
-            await window.civ2Flush();
+            councilClip = null;
+    independentMedia?.dispose();
+    independentMedia = null;
+    await window.civ2Flush();
         const {data, names} = await exportSaves(store);
         if (!names.length) {
             savesStatus(t('web.no_saves'));
@@ -303,6 +309,7 @@ async function exportClicked(store) {
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
         savesStatus(names.length > 1 ? t('web.exported', names.length, names.join(', ')) : t('web.exported_one', names[0]));
     } catch (e) {
+        councilClip = null;
         console.error(e);
         savesStatus(t('web.export_failed', e.message));
     }
@@ -921,7 +928,75 @@ async function play(store) {
     canvas.focus();
     // (the platform's log: ?log, in the console)
     // (Auto, the system's language: English)
+    // Independent T015 media is opt-in: published immutable pins, or the
+    // owner-only localhost replay path with an explicit audio-pack pin.
+    let independentMedia = null, mediaVideo = null, mediaAudio = null;
+    const remoteVideoPin = hostedMediaPin(document, location.origin);
+    const remoteAudioPin = hostedAudioPin(document, location.origin);
+    const localStandalone = window.civ2TestStandaloneMedia === true &&
+        ['localhost', '127.0.0.1'].includes(location.hostname) &&
+        query.get('mediaStandalone') === '1';
+    if (remoteVideoPin || localStandalone) {
+        try {
+            let directory, audioPin;
+            if (remoteVideoPin) {
+                if (!remoteAudioPin) throw Error('HOSTED_AUDIO_PIN_MISSING');
+                audioPin = remoteAudioPin;
+                mediaVideo = await openLocalRangePack({hosted: remoteVideoPin, timeoutMs: 30000});
+                mediaAudio = await openLocalRangePack({hostedAudio: remoteAudioPin, timeoutMs: 30000});
+                directory = await readIndependentDirectory(mediaVideo, mediaAudio, audioPin, {videoPin: remoteVideoPin});
+            } else {
+                const match = /^([a-f0-9]{64}):([1-9][0-9]{0,9})$/.exec(query.get('mediaAudio') || '');
+                if (!match) throw Error('MODERN_AUDIO_PIN');
+                audioPin = {sha: match[1], size: Number(match[2])};
+                mediaVideo = await openLocalRangePack({standaloneLocal: true, timeoutMs: 30000});
+                mediaAudio = await openLocalRangePack({standaloneAudio: audioPin, timeoutMs: 30000});
+                directory = await readIndependentDirectory(mediaVideo, mediaAudio, audioPin);
+            }
+            independentMedia = createIndependentPlayer(directory);
+            window.civ2StandaloneMedia = {state: 'VERIFIED_DIRECTORY'};
+        } catch (error) {
+            mediaVideo?.dispose();
+            mediaAudio?.dispose();
+            window.civ2StandaloneMedia = {state: 'UNAVAILABLE'};
+            console.warn('Standalone media:', error?.message || error);
+        }
+    }
+    let councilClip = null;
+    const councilRender = query.get('councilRender') === '1';
+    const mediaPack = query.get('mediaPack');
+    const councilEra = query.get('councilEra') ?? (['2', '3'].includes(mediaPack) ? 'auto' : '0');
     const env = {CIV2_DATA: DATA, CIV2_SYSTEM_LANG: 'en'};
+    if (independentMedia)
+        env.CIV2_T015_INDEPENDENT_MEDIA = '1';
+    // T025 Council Shadow is an explicit, owner-local trial; legacy DIB remains authoritative.
+    if (query.get('councilShadow') === '1' &&
+        (/^[012]$/.test(councilEra) || (councilEra === 'auto' && ['2', '3'].includes(mediaPack))) &&
+        !window.civ2Test && ['localhost', '127.0.0.1'].includes(location.hostname)) {
+        try {
+            const councilSource = chooseCouncilSource(entries, Number(councilEra));
+            const openingSource = chooseOpeningSource(entries);
+            if (openingSource && ['1', '2', '3'].includes(mediaPack)) {
+                const pack = await chooseLocalMediaPack(openingSource, councilSource, pageLang,
+                    Number(councilEra), councilEra === 'auto', mediaPack === '3');
+                councilClip = pack?.council ?? null;
+            } else {
+                councilClip = await chooseLocalCouncilShadow(councilSource, pageLang, Number(councilEra), councilRender);
+            }
+            if (councilClip) {
+                env.CIV2_T025_COUNCIL_SHADOW = '1';
+                env.CIV2_T025_COUNCIL_ERA = councilEra;
+                if (mediaPack === '3') env.CIV2_T025_EXTENDED_MEDIA = '1';
+                if (councilRender) {
+                    env.CIV2_T025_COUNCIL_RENDER = '1';
+                    if (query.get('councilStateOnly') === '1') env.CIV2_T025_COUNCIL_STATE_ONLY = '1';
+                }
+            }
+        } catch (error) {
+            councilClip = null;
+            console.warn('Council Shadow:', error?.message || error);
+        }
+    }
     // If the user's browser denied the Play gesture, do not give the AVI a
     // permanently suspended audio clock. The existing native no-sound
     // fallback keeps the *movie* running on wall time (no silent movie skip).
@@ -943,12 +1018,20 @@ async function play(store) {
     if (!introDiagnose && !new URLSearchParams(location.search).has('log'))
         env.CIV2_HOOK_LOG = '/dev/null';
     // (tests, src/web/test/smoke.mjs: files and settings of a replay)
-    if (window.civ2Test)
-        await window.civ2Test(fs, env);
+    if (window.civ2Test) {
+        try {
+            await window.civ2Test(fs, env);
+        } catch (error) {
+            independentMedia?.dispose();
+            independentMedia = null;
+            throw error;
+        }
+    }
     let code;
     try {
         window.civ2Stats = {};
-        code = await runGame({wasm: site.wasm, fs, audioContext: introAudio,
+        code = await runGame({wasm: site.wasm, fs, independentMedia, councilClip,
+                              councilRender: !!councilClip && councilRender, audioContext: introAudio,
                               audioVolume: browserAudio,
                               onFrame: () => {
                                   timing.frame = Math.round(performance.now());
@@ -970,6 +1053,7 @@ async function play(store) {
                                       withLanguage(u, now);
                                   location.replace(u.href);
                               }});
+        councilClip = null;
         status(code ? t('web.ended_code', code) : t('web.ended'));
     } catch (e) {
         console.error(e);

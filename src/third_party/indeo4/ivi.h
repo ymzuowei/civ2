@@ -271,6 +271,7 @@ typedef struct IVI45DecContext {
     int buf_invalid[4];
 
     int is_indeo4;
+    int civ2_output_width, civ2_output_height, civ2_output_elided;
 
     AVFrame         *p_frame;
     int             got_p_frame;

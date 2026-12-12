@@ -149,8 +149,16 @@ export function argbToRgba(src, dst, n) {
 // relay: the network relay's address, or a function giving it (net.js; none: no network play),
 // onRelayUnreachable(relay): a network game's connection could not reach it}
 // -> the game's exit code
+import {createCouncilNativeTrial} from './council_native_trial.js';
+
 export async function runGame(opts) {
     const {canvas, fs} = opts;
+    let councilTrial;
+    const councilStats=()=>{if(opts.stats&&councilTrial)opts.stats.councilShadow=councilTrial.stats();};
+    councilTrial=createCouncilNativeTrial(opts.councilClip||null,{onChange:councilStats,render:opts.councilRender===true});
+    opts.councilClip=null;
+    const closeCouncil=()=>{councilTrial.close();councilStats();};
+    councilStats();
     const ctx = canvas.getContext('2d', {alpha: false});
     // (the game's text: Windows-1252, or its translation's code page)
     let latin = new TextDecoder('windows-1252');
@@ -165,6 +173,29 @@ export async function runGame(opts) {
         while (m[e])
             e++;
         return latin.decode(m.subarray(p, e));
+    };
+    // Validate WASM32 spans before copying media bytes across the import ABI.
+    const mediaBytes = (pointer, length) => {
+        const buffer = memory.buffer, offset = pointer >>> 0;
+        if (!Number.isSafeInteger(length) || length < 0 ||
+            offset > buffer.byteLength || length > buffer.byteLength - offset)
+            throw new RangeError('Invalid WASM32 media span');
+        return new Uint8Array(buffer, offset, length);
+    };
+    const mediaWords = (pointer, count) => {
+        const buffer = memory.buffer, offset = pointer >>> 0;
+        if (!Number.isSafeInteger(count) || count !== 12 || offset % 4 ||
+            offset > buffer.byteLength || count * 4 > buffer.byteLength - offset)
+            throw new RangeError('Invalid WASM32 media metadata span');
+        return new Uint32Array(buffer, offset, count);
+    };
+    const mediaString = (pointer) => {
+        const m = new Uint8Array(memory.buffer), start = pointer >>> 0;
+        if (start >= m.byteLength) throw new RangeError('Invalid WASM32 media string');
+        let end = start;
+        while (end < m.byteLength && m[end]) end++;
+        if (end === m.byteLength) throw new RangeError('Unterminated WASM32 media string');
+        return latin.decode(m.subarray(start, end));
     };
 
     // -- input: events queued for the game; a wait resolved by the next one
@@ -415,9 +446,21 @@ export async function runGame(opts) {
     const net = makeNet(opts.relay, globalThis.WebSocket, opts.onRelayUnreachable);
 
     // -- the module's imports
+    const independentMedia = opts.independentMedia || null;
     const host = {
         host_init: () => 1,
-        host_quit: () => {},
+        host_quit: () => { independentMedia?.close(); closeCouncil(); },
+        host_modern_close: () => independentMedia?.close(),
+        host_council_close: closeCouncil,
+        host_council_take: (frame,width,height,ptr,len) => {
+            try{return councilTrial.take(frame>>>0,width>>>0,height>>>0,mediaBytes(ptr,len>>>0))?1:0;}
+            catch(_){return 0;}
+        },
+        host_modern_audio: (offset, ptr, len) => {
+            try {
+                return independentMedia?.audio(offset >>> 0, mediaBytes(ptr, len >>> 0)) ? 1 : 0;
+            } catch (_) { return 0; }
+        },
         host_base_path: (buf, size) => {
             if (size)
                 new Uint8Array(memory.buffer)[buf] = 0;
@@ -677,6 +720,46 @@ export async function runGame(opts) {
         while (performance.now() < end);
     };
     const blocking = {
+        host_council_open: (ptr,len) => {
+            if (!councilTrial.available()) return 0;
+            try {
+                return councilTrial.open(mediaBytes(ptr,len>>>0)).then(ok => () => {councilStats();return ok?1:0;});
+            } catch (_) { councilTrial.close(); return 0; }
+        },
+        host_council_frame: (frame,last,width,height) => {
+            const ok=councilTrial.schedule(frame>>>0,last>>>0,width>>>0,height>>>0);
+            councilStats();
+            return ok?1:0;
+        },
+        host_modern_open: (id, ptr) => {
+            if (!independentMedia) return 0;
+            try {
+                return independentMedia.open(mediaString(id)).then((info) => () => {
+                    if (info === null) return 2; // exact, explicitly classified legacy fallback
+                    if (!info || info.length !== 12) return 0;
+                    try {
+                        mediaWords(ptr, info.length).set(info);
+                        return 1;
+                    } catch (_) {
+                        independentMedia.close();
+                        return 0;
+                    }
+                }, () => () => 0);
+            } catch (_) { return 0; }
+        },
+        host_modern_frame: (frame, ptr, len) => {
+            if (!independentMedia) return 0;
+            try {
+                return independentMedia.frame(frame >>> 0).then((result) => () => {
+                    if (result?.empty) return 2; // sparse native frame slot
+                    if (!result?.rgba || result.rgba.byteLength !== (len >>> 0)) return 0;
+                    try {
+                        mediaBytes(ptr, len >>> 0).set(result.rgba);
+                        return 1;
+                    } catch (_) { return 0; }
+                }, () => () => 0);
+            } catch (_) { return 0; }
+        },
         host_poll_event: (out) => {
             if (queue.length)
                 return take(out);
@@ -739,7 +822,9 @@ export async function runGame(opts) {
 
     const wasi = makeWasi(fs, opts.args, opts.env, () => memory);
     const imports = {host, wasi_snapshot_preview1: wasi};
-    const wasm = await opts.wasm;
+    try {
+        try {
+        const wasm = await opts.wasm;
     const {instance} = wasm instanceof WebAssembly.Module ? {instance: await WebAssembly.instantiate(wasm, imports)}
         : wasm instanceof Response
         ? await WebAssembly.instantiateStreaming(wasm.clone(), imports).catch(
@@ -777,10 +862,14 @@ export async function runGame(opts) {
         lastYield = performance.now();
         exports.asyncify_start_rewind(asyncData);
     }
-    host.host_music_stop();
-    unsubscribeVolume();
-    musicGain?.disconnect();
-    effectsGain?.disconnect();
-    masterGain?.disconnect();
-    return code;
+        return code;
+    } finally {
+        host.host_music_stop();
+        unsubscribeVolume();
+        musicGain?.disconnect();
+        effectsGain?.disconnect();
+        masterGain?.disconnect();
+        councilTrial.dispose();
+        councilStats();
+    }
 }

@@ -7,6 +7,12 @@
  * WASM link resolves the platform function without name mangling. */
 EXTERN_C void plat_log(const char *fmt, ...);
 
+#ifdef __wasm__
+EXTERN_C void plat_council_shadow_frame(PAVISTREAM stream, uint32_t frame, uint32_t last, int w, int h);
+EXTERN_C void plat_council_render_begin(PAVISTREAM stream, uint32_t frame, int eligible);
+EXTERN_C void plat_council_render_end(void);
+#endif
+
 /* 00419c8b auto */
 void __cdecl snd_menu_end(void)
 

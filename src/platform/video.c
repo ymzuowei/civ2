@@ -14,6 +14,9 @@
 #include "plat_files.h"
 #include "../third_party/indeo4/iv41.h"
 #include "hd.h"
+#ifdef __wasm__
+#include "../host/host.h"
+#endif
 
 #ifndef DRV_USER
 #define DRV_USER 0x4000
@@ -66,7 +69,146 @@ typedef struct {
     long size;
     Stream streams[MAX_STREAMS];
     int nstreams;
+#ifdef __wasm__
+    int modern;
+    int council_trial;
+#endif
 } AviFile;
+
+#ifdef __wasm__
+/* One independent browser-backed clip may own the Win32 AVI adapter at a
+ * time. Its lifetime ends at AVIFileRelease, including partial failures. */
+static AviFile *modern_owner;
+static int selected_council_name(const char *base);
+static int trial_extra_name(const char *base);
+#define MODERN_FCC FCC('C','2','M','4')
+
+static void modern_put32(unsigned char *p, DWORD n)
+{ p[0]=(unsigned char)n;p[1]=(unsigned char)(n>>8);p[2]=(unsigned char)(n>>16);p[3]=(unsigned char)(n>>24); }
+static void modern_put16(unsigned char *p, WORD n)
+{ p[0]=(unsigned char)n;p[1]=(unsigned char)(n>>8); }
+
+static int modern_name(const char *name, char id[16])
+{
+    const char *base = name, *p;
+    size_t n, i;
+    if (!getenv("CIV2_T015_INDEPENDENT_MEDIA")) return 0;
+    for (p = name; *p; ++p) if (*p == '/' || *p == '\\') base = p + 1;
+    n = strlen(base);
+    if (getenv("CIV2_T025_COUNCIL_SHADOW") && selected_council_name(base)) return 0;
+    if (getenv("CIV2_T025_EXTENDED_MEDIA") && trial_extra_name(base)) return 0;
+    if (n < 5 || n - 4 >= 16 || strcasecmp(base + n - 4, ".AVI")) return 0;
+    /* Explicit T015 media allow-list. Keep this independent of T025 Council
+       trial selection and never accept arbitrary filenames from the game. */
+    if (strcasecmp(base, "COUNCIL0.AVI") && strcasecmp(base, "COUNCIL1.AVI") &&
+        strcasecmp(base, "COUNCIL2.AVI") && strcasecmp(base, "ANARCHY0.AVI") &&
+        strcasecmp(base, "ANARCHY1.AVI") && strcasecmp(base, "ANARCHY2.AVI") &&
+        strcasecmp(base, "LAUNCH.AVI") && strcasecmp(base, "WINWIN.AVI") &&
+        !(n == 12 && !strncasecmp(base, "WONDER", 6) &&
+          base[6] >= '0' && base[6] <= '2' && base[7] >= '0' && base[7] <= '9' &&
+          (base[6] != '2' || base[7] <= '7') && !strcasecmp(base + 8, ".AVI")))
+        return 0;
+    for (i = 0; i < n - 4; ++i) id[i] = (char)toupper((unsigned char)base[i]);
+    id[n - 4] = 0;
+    return 1;
+}
+
+static HRESULT modern_open(PAVIFILE *pf, const char *id)
+{
+    uint32_t v[12] = {0};
+    AviFile *a;
+    Stream *s;
+    BITMAPINFOHEADER *bi;
+    int status;
+    if (modern_owner) return AVIERR_FILEOPEN;
+    status = host_modern_open(id, v);
+    if (status == 2) return AVIERR_NODATA; /* explicitly not converted: legacy fallback */
+    if (status != 1) return AVIERR_FILEOPEN;
+    if (!v[0] || v[0] > 1024 || !v[1] || v[1] > 768 ||
+        !v[2] || v[2] > v[3] || (uint64_t)v[3] > (uint64_t)v[2] * 120 ||
+        v[3] > 1000000000u || !v[4] || v[4] > 36000 ||
+        (v[5] && ((v[5] != 1 && v[5] != 2) || v[6] < 4000 || v[6] > 48000 ||
+                  (v[7] != 8 && v[7] != 16) || !v[8] || !v[9] ||
+                  (uint64_t)v[8] * v[6] != v[9] || !v[10] ||
+                  (uint64_t)v[10] * v[5] * v[7] / 8 != v[11] ||
+                  v[11] > 128u * 1024 * 1024)) ||
+        (!v[5] && (v[6] || v[7] || v[8] || v[9] || v[10] || v[11]))) {
+        host_modern_close();
+        return AVIERR_FILEOPEN;
+    }
+    a = calloc(1, sizeof *a);
+    if (!a) { host_modern_close(); return AVIERR_FILEOPEN; }
+    a->modern = 1;
+    a->nstreams = v[5] ? 2 : 1;
+    s = &a->streams[0];
+    s->n = (int)v[4];
+    modern_put32(s->strh, FCC('v','i','d','s'));
+    modern_put32(s->strh + 4, MODERN_FCC);
+    modern_put32(s->strh + 20, v[2]);
+    modern_put32(s->strh + 24, v[3]);
+    modern_put32(s->strh + 32, v[4]);
+    modern_put32(s->strh + 36, 4);
+    modern_put16(s->strh + 52, (WORD)v[0]);
+    modern_put16(s->strh + 54, (WORD)v[1]);
+    s->fmt_size = 40;
+    s->fmt = calloc(1, 40);
+    if (!s->fmt) goto failed;
+    bi = (BITMAPINFOHEADER *)s->fmt;
+    bi->biSize = 40; bi->biWidth = (LONG)v[0]; bi->biHeight = (LONG)v[1];
+    bi->biPlanes = 1; bi->biBitCount = 32; bi->biCompression = MODERN_FCC; bi->biSizeImage = 4;
+    if (v[5]) {
+        DWORD align = v[5] * v[7] / 8;
+        s = &a->streams[1];
+        s->bytes = v[11]; s->n = 1;
+        modern_put32(s->strh, FCC('a','u','d','s'));
+        modern_put32(s->strh + 20, v[8]); modern_put32(s->strh + 24, v[9]);
+        modern_put32(s->strh + 32, v[10]); modern_put32(s->strh + 44, align);
+        s->fmt_size = 18; s->fmt = calloc(1, 18);
+        if (!s->fmt) goto failed;
+        modern_put16(s->fmt, 1); modern_put16(s->fmt + 2, (WORD)v[5]);
+        modern_put32(s->fmt + 4, v[6]); modern_put32(s->fmt + 8, v[6] * align);
+        modern_put16(s->fmt + 12, (WORD)align); modern_put16(s->fmt + 14, (WORD)v[7]);
+    }
+    *pf = (PAVIFILE)obj_new(OBJ_AVIFILE, a);
+    if (!*pf) goto failed;
+    modern_owner = a;
+    return AVIERR_OK;
+failed:
+    free(a->streams[0].fmt); free(a->streams[1].fmt); free(a);
+    host_modern_close();
+    return AVIERR_FILEOPEN;
+}
+
+/* T025 owns the original AVI only when the explicit local Shadow gate selects it. */
+static AviFile *media_trial_owner;
+static int render_scope;
+static uint32_t render_frame;
+static void media_trial_close(AviFile *a)
+{
+    if (a == media_trial_owner) { host_council_close(); media_trial_owner = NULL; }
+    a->council_trial = 0;
+}
+static int trial_extra_name(const char *base)
+{
+    if (!strcasecmp(base,"ANARCHY0.AVI") || !strcasecmp(base,"ANARCHY1.AVI") ||
+        !strcasecmp(base,"ANARCHY2.AVI") || !strcasecmp(base,"LAUNCH.AVI") ||
+        !strcasecmp(base,"WINWIN.AVI")) return 1;
+    return strlen(base)==12 && !strncasecmp(base,"WONDER",6) &&
+           base[6]>='0' && base[6]<='2' && base[7]>='0' && base[7]<='9' &&
+           (base[6]!='2' || base[7]<='7') && !strcasecmp(base+8,".AVI");
+}
+static int selected_council_name(const char *base)
+{
+    const char *era = getenv("CIV2_T025_COUNCIL_ERA");
+    const char *selected = !era || !strcmp(era,"0") ? "COUNCIL0.AVI" :
+                           !strcmp(era,"1") ? "COUNCIL1.AVI" :
+                           !strcmp(era,"2") ? "COUNCIL2.AVI" : NULL;
+    if (selected) return !strcasecmp(base,selected);
+    return era && !strcmp(era,"auto") &&
+        (!strcasecmp(base,"COUNCIL0.AVI") || !strcasecmp(base,"COUNCIL1.AVI") ||
+         !strcasecmp(base,"COUNCIL2.AVI"));
+}
+#endif
 
 typedef struct { AviFile *file; int index; } AviStreamRef;
 
@@ -136,6 +278,15 @@ HRESULT WINAPI AVIFileOpenA(PAVIFILE *pf, LPCSTR name, UINT mode, LPCLSID handle
     long movi = 0;
     (void)mode; (void)handler;
     *pf = 0;
+#ifdef __wasm__
+    {
+        char modern_id[16];
+        if (modern_name(name, modern_id)) {
+            HRESULT hr = modern_open(pf, modern_id);
+            if (hr != AVIERR_NODATA) return hr;
+        }
+    }
+#endif
     plat_host_path(name, host, sizeof host, 0);
     f = fopen(host, "rb");
     if (!f) {
@@ -157,6 +308,18 @@ HRESULT WINAPI AVIFileOpenA(PAVIFILE *pf, LPCSTR name, UINT mode, LPCLSID handle
     }
     fclose(f);
     parse_list(a, 12, a->size, 0, &movi);
+#ifdef __wasm__
+    if (!media_trial_owner && getenv("CIV2_T025_COUNCIL_SHADOW") &&
+        a->size > 0 && a->size <= 128L*1024*1024) {
+        const char *base = name, *p;
+        for (p = name; *p; ++p) if (*p == '/' || *p == '\\') base = p+1;
+        if (selected_council_name(base) ||
+            (getenv("CIV2_T025_EXTENDED_MEDIA") && trial_extra_name(base))) {
+            a->council_trial = host_council_open(a->data, (uint32_t)a->size) == 1;
+            if (a->council_trial) media_trial_owner = a;
+        }
+    }
+#endif
     plat_log("AVIFileOpen(%s): %d streams\n", name, a->nstreams);
     *pf = (PAVIFILE)obj_new(OBJ_AVIFILE, a);
     return AVIERR_OK;
@@ -172,6 +335,13 @@ ULONG WINAPI AVIFileRelease(PAVIFILE pf)
         free(a->streams[i].fmt);
         free(a->streams[i].samples);
     }
+#ifdef __wasm__
+    if (a == modern_owner) {
+        host_modern_close();
+        modern_owner = NULL;
+    }
+    if (a->council_trial) media_trial_close(a);
+#endif
     free(a->data);
     free(a);
     obj_free((Handle)pf);
@@ -197,6 +367,30 @@ HRESULT WINAPI AVIFileGetStream(PAVIFILE pf, PAVISTREAM *ps, DWORD type, LONG n)
         }
     return AVIERR_NODATA;
 }
+
+#ifdef __wasm__
+/* Schedule browser decode after the legacy visible frame. This import is
+   synchronous and non-blocking: the original AVI clock/DIB never waits. */
+void plat_council_shadow_frame(PAVISTREAM ps, uint32_t frame, uint32_t last, int w, int h)
+{
+    AviStreamRef *r = obj_get((Handle)ps, OBJ_AVISTREAM);
+    AviFile *a = r ? r->file : NULL;
+    if (!a || !a->council_trial) return;
+    if (w <= 0 || w > 1024 || h <= 0 || h > 768 ||
+        host_council_frame(frame, last, (uint32_t)w, (uint32_t)h) != 1)
+        media_trial_close(a);
+}
+void plat_council_render_begin(PAVISTREAM ps, uint32_t frame, int eligible)
+{
+    AviStreamRef *r;
+    render_scope = 0;
+    if (!eligible || !getenv("CIV2_T025_COUNCIL_RENDER") || getenv("CIV2_TEST_VIDEO_KEY")) return;
+    r = obj_get((Handle)ps, OBJ_AVISTREAM);
+    render_scope = r && r->file && r->file->council_trial;
+    render_frame = frame;
+}
+void plat_council_render_end(void) { render_scope = 0; }
+#endif
 
 static Stream *stream_of(PAVISTREAM ps)
 {
@@ -271,6 +465,37 @@ HRESULT WINAPI AVIStreamRead(PAVISTREAM ps, LONG start, LONG n, LPVOID buf, LONG
     if (samples) *samples = 0;
     if (!s)
         return AVIERR_NODATA;
+#ifdef __wasm__
+    if (r->file->modern) {
+        uint64_t from64, requested;
+        DWORD from, want;
+        if (r->file != modern_owner || start < 0) return AVIERR_NODATA;
+        if (r->index == 0) {
+            if (start >= s->n) return AVIERR_NODATA;
+            if (buf) {
+                if (cb < 4) return AVIERR_BUFFERTOOSMALL;
+                modern_put32(buf, (DWORD)start);
+            }
+            if (bytes) *bytes = 4;
+            if (samples) *samples = 1;
+            return AVIERR_OK;
+        }
+        ss = sample_size(s);
+        from64 = (uint64_t)(uint32_t)start * ss;
+        if (!ss || from64 >= s->bytes) return AVIERR_NODATA;
+        from = (DWORD)from64;
+        requested = (uint64_t)(n > 0 ? n : 1) * ss;
+        want = requested > s->bytes - from ? s->bytes - from : (DWORD)requested;
+        if (buf) {
+            if (cb < (LONG)ss) return AVIERR_BUFFERTOOSMALL;
+            if (want > (DWORD)cb) want = (DWORD)cb / ss * ss;
+            if (host_modern_audio(from, buf, want) != 1) return AVIERR_NODATA;
+        }
+        if (bytes) *bytes = (LONG)want;
+        if (samples) *samples = (LONG)(want / ss);
+        return AVIERR_OK;
+    }
+#endif
     if ((ss = sample_size(s)) != 0) {
         /* samples start .. start + n - 1, as many as fit in cb bytes */
         DWORD from = (DWORD)start * ss, want, got = 0, pos = 0;
@@ -339,6 +564,15 @@ LONG WINAPI AVIStreamFindSample(PAVISTREAM ps, LONG pos, LONG flags)
     int step = (flags & FIND_NEXT) ? 1 : -1;
     if (!s || !s->n)
         return -1;
+#ifdef __wasm__
+    {
+        AviStreamRef *r = obj_get((Handle)ps, OBJ_AVISTREAM);
+        if (r && r->file->modern) {
+            LONG count = stream_length(s);
+            return pos < 0 ? 0 : pos >= count ? count - 1 : pos;
+        }
+    }
+#endif
     if (sample_size(s))         /* every sample of an audio stream is a key */
         return pos < 0 ? 0 : pos >= stream_length(s) ? stream_length(s) - 1 : pos;
     if (pos < 0) pos = 0;
@@ -356,6 +590,12 @@ LONG WINAPI AVIStreamFindSample(PAVISTREAM ps, LONG pos, LONG flags)
 typedef struct {
     Iv41 *dec;
     int width, height;
+#ifdef __wasm__
+    int modern;
+    unsigned char *render_pixels;
+    size_t render_capacity;
+#endif
+    unsigned long council_output_elided, council_early_take_full, council_early_take_no_picture;
     RGBQUAD pal[256];
     unsigned char lut[32768];   /* RGB 5:5:5 -> palette index */
     int lut_ok;
@@ -594,7 +834,8 @@ static int clamp8(int v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
 
 /* Draw the decoded frame into the destination DIB (8, 16, 24 or 32 bits;
  * bottom-up unless the height is negative), scaling the source rectangle. */
-static void draw_frame(Codec *c, const Iv41Frame *fr, const ICDECOMPRESSEX *d)
+static void draw_frame(Codec *c, const Iv41Frame *fr, const ICDECOMPRESSEX *d,
+                       const unsigned char *rgba)
 {
     static const int bayer[4][4] = {{-24, 8, -16, 16}, {20, -8, 28, 0}, {-12, 20, -20, 12}, {24, 0, 16, -4}};
     BITMAPINFOHEADER *bi = d->lpbiDst;
@@ -639,15 +880,21 @@ static void draw_frame(Codec *c, const Iv41Frame *fr, const ICDECOMPRESSEX *d)
         if (sm.x0 <= sm.x1 && sm.y0 <= sm.y1 && (sm.rgb = malloc((size_t)fr->width * fr->height * 4)))
             for (y = sm.y0; y <= sm.y1; y++)
                 for (x = sm.x0; x <= sm.x1; x++) {
-                    int Y = fr->y[y * fr->y_stride + x], U = fr->u[(y >> 2) * fr->uv_stride + (x >> 2)] - 128,
-                        V = fr->v[(y >> 2) * fr->uv_stride + (x >> 2)] - 128;
                     uint32_t px = 0;
-                    if (!(fr->mask ? fr->mask[y * fr->width + x] :
-                          (fr->has_transparency || test_key) && Y <= 16 && U >= -2 && U <= 2 && V >= -2 && V <= 2)) {
-                        Y = 298 * (Y - 16);
-                        px = 0xff000000u | (uint32_t)clamp8((Y + 409 * V + 128) >> 8) << 16 |
-                             (uint32_t)clamp8((Y - 100 * U - 208 * V + 128) >> 8) << 8 |
-                             (uint32_t)clamp8((Y + 516 * U + 128) >> 8);
+                    if (rgba) {
+                        const unsigned char *p = rgba + ((size_t)y * fr->width + x) * 4;
+                        px = 0xff000000u | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+                    } else {
+                        int Y = fr->y[y * fr->y_stride + x],
+                            U = fr->u[(y >> 2) * fr->uv_stride + (x >> 2)] - 128,
+                            V = fr->v[(y >> 2) * fr->uv_stride + (x >> 2)] - 128;
+                        if (!(fr->mask ? fr->mask[y * fr->width + x] :
+                              (fr->has_transparency || test_key) && Y <= 16 && U >= -2 && U <= 2 && V >= -2 && V <= 2)) {
+                            Y = 298 * (Y - 16);
+                            px = 0xff000000u | (uint32_t)clamp8((Y + 409 * V + 128) >> 8) << 16 |
+                                 (uint32_t)clamp8((Y - 100 * U - 208 * V + 128) >> 8) << 8 |
+                                 (uint32_t)clamp8((Y + 516 * U + 128) >> 8);
+                        }
                     }
                     sm.rgb[(size_t)y * fr->width + x] = px;
                 }
@@ -698,26 +945,29 @@ static void draw_frame(Codec *c, const Iv41Frame *fr, const ICDECOMPRESSEX *d)
             }
             if (tx < 0 || tx >= w || sx < 0 || sx >= fr->width)
                 continue;
-            Y = fr->y[sy * fr->y_stride + sx];
-            U = fr->u[(sy >> 2) * fr->uv_stride + (sx >> 2)] - 128;
-            V = fr->v[(sy >> 2) * fr->uv_stride + (sx >> 2)] - 128;
-            /* Transparent areas (the heralds: a figure over the throne room)
-               leave the background the game put there; they are encoded
-               black, which stands for them should a frame's mask be missing. */
-            if (fr->mask ? fr->mask[sy * fr->width + sx] :
-                (fr->has_transparency || test_key) && Y <= 16 && U >= -2 && U <= 2 && V >= -2 && V <= 2) {
-                if (run >= 0 && bm && !smooth)
-                    frame_run(bm, &sm, plane, run, run_end, ty);
-                run = -1;
-                continue;
+            if (rgba) {
+                const unsigned char *p = rgba + ((size_t)sy * fr->width + sx) * 4;
+                r = p[0]; g = p[1]; b = p[2];
+            } else {
+                Y = fr->y[sy * fr->y_stride + sx];
+                U = fr->u[(sy >> 2) * fr->uv_stride + (sx >> 2)] - 128;
+                V = fr->v[(sy >> 2) * fr->uv_stride + (sx >> 2)] - 128;
+                /* Legacy Indeo transparency is unchanged; modern RGBA is opaque. */
+                if (fr->mask ? fr->mask[sy * fr->width + sx] :
+                    (fr->has_transparency || test_key) && Y <= 16 && U >= -2 && U <= 2 && V >= -2 && V <= 2) {
+                    if (run >= 0 && bm && !smooth)
+                        frame_run(bm, &sm, plane, run, run_end, ty);
+                    run = -1;
+                    continue;
+                }
+                Y = 298 * (Y - 16);
+                r = clamp8((Y + 409 * V + 128) >> 8);
+                g = clamp8((Y - 100 * U - 208 * V + 128) >> 8);
+                b = clamp8((Y + 516 * U + 128) >> 8);
             }
             if (run < 0)
                 run = run_end = tx;
             run_end = tx + 1;
-            Y = 298 * (Y - 16);
-            r = clamp8((Y + 409 * V + 128) >> 8);
-            g = clamp8((Y - 100 * U - 208 * V + 128) >> 8);
-            b = clamp8((Y + 516 * U + 128) >> 8);
             switch (bpp) {
             case 8: {
                 int e = bayer[ty & 3][tx & 3];
@@ -753,10 +1003,57 @@ static void draw_frame(Codec *c, const Iv41Frame *fr, const ICDECOMPRESSEX *d)
     free(sm.cov);
 }
 
+#ifdef __wasm__
+static int take_council_ready(Codec *c, int width, int height)
+{
+    size_t bytes;
+    if (!render_scope || width <= 0 || width > 1024 || height <= 0 || height > 768)
+        return 0;
+    bytes = (size_t)width * height * 4;
+    if (c->render_capacity != bytes) {
+        unsigned char *p = realloc(c->render_pixels, bytes);
+        if (!p) return 0;
+        c->render_pixels = p;
+        c->render_capacity = bytes;
+    }
+    return host_council_take(render_frame, (uint32_t)width, (uint32_t)height,
+                             c->render_pixels, (uint32_t)bytes) == 1;
+}
+static int draw_council_ready(Codec *c, const Iv41Frame *fr, const ICDECOMPRESSEX *d)
+{
+    if (fr->mask || fr->has_transparency || !take_council_ready(c, fr->width, fr->height))
+        return 0;
+    draw_frame(c, fr, d, c->render_pixels);
+    return 1;
+}
+static int council_opaque_inter_header(const ICDECOMPRESSEX *d)
+{
+    const unsigned char *p = d->lpSrc;
+    uint32_t bits;
+    if (d->lpbiSrc->biSizeImage < 3) return 0;
+    bits = (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16;
+    return (bits & 0x7fffffu) == (0x3fff8u | (2u << 18));
+}
+#endif
+
 HIC WINAPI ICLocate(DWORD type, DWORD handler, LPBITMAPINFOHEADER in, LPBITMAPINFOHEADER out, WORD mode)
 { API_TRACE();
     Codec *c;
     (void)type; (void)out; (void)mode;
+#ifdef __wasm__
+    if (modern_owner && in && in->biCompression == MODERN_FCC && handler == MODERN_FCC) {
+        Handle handle;
+        c = calloc(1, sizeof *c);
+        if (!c) return 0;
+        c->modern = 1;
+        c->width = in->biWidth;
+        c->height = in->biHeight < 0 ? -in->biHeight : in->biHeight;
+        video_palette(c->pal);
+        handle = obj_new(OBJ_CODEC, c);
+        if (!handle) { free(c); return 0; }
+        return (HIC)(uintptr_t)handle;
+    }
+#endif
     if (!(in && (in->biCompression == FCC('I', 'V', '4', '1') || in->biCompression == FCC('i', 'v', '4', '1'))) &&
         handler != FCC('I', 'V', '4', '1') && handler != FCC('i', 'v', '4', '1')) {
         DWORD k = in ? in->biCompression : handler;
@@ -809,6 +1106,17 @@ LRESULT WINAPI ICSendMessage(HIC h, UINT msg, DWORD_PTR a, DWORD_PTR b)
         const ICDECOMPRESSEX *d = (const ICDECOMPRESSEX *)a;
         int w = d && d->lpbiSrc ? d->lpbiSrc->biWidth : c->width;
         int hh = d && d->lpbiSrc ? (d->lpbiSrc->biHeight < 0 ? -d->lpbiSrc->biHeight : d->lpbiSrc->biHeight) : c->height;
+#ifdef __wasm__
+        if (c->modern) {
+            if (!modern_owner || w != c->width || hh != c->height)
+                return ICERR_ERROR;
+            if (d && d->lpbiDst && d->lpbiDst->biBitCount == 8) {
+                memcpy(c->pal, (unsigned char *)d->lpbiDst + d->lpbiDst->biSize, sizeof c->pal);
+                c->lut_ok = 0;
+            }
+            return ICERR_OK;
+        }
+#endif
         if (!c->dec || w != c->width || hh != c->height) {
             iv41_close(c->dec);
             c->width = w;
@@ -822,16 +1130,94 @@ LRESULT WINAPI ICSendMessage(HIC h, UINT msg, DWORD_PTR a, DWORD_PTR b)
     case ICM_DECOMPRESSEX: {
         const ICDECOMPRESSEX *d = (const ICDECOMPRESSEX *)a;
         Iv41Frame fr;
+#ifdef __wasm__
+        if (c->modern) {
+            size_t bytes;
+            unsigned char *pixels;
+            int status;
+            if (!modern_owner || !d || !d->lpbiSrc || !d->lpSrc ||
+                d->lpbiSrc->biSizeImage != 4)
+                return ICERR_ERROR;
+            if ((d->dwFlags & ICDECOMPRESS_PREROLL) || !d->lpDst || !d->lpbiDst)
+                return ICERR_OK;
+            bytes = (size_t)c->width * (size_t)c->height * 4;
+            if (!bytes || bytes > 1024u * 768u * 4u) return ICERR_ERROR;
+            if (c->render_capacity != bytes) {
+                pixels = realloc(c->render_pixels, bytes);
+                if (!pixels) return ICERR_ERROR;
+                c->render_pixels = pixels;
+                c->render_capacity = bytes;
+            }
+            status = host_modern_frame(rd32(d->lpSrc), c->render_pixels, (uint32_t)bytes);
+            if (status == 2) return ICERR_OK; /* sparse native frame slot: preserve destination */
+            if (status != 1) return ICERR_ERROR;
+            memset(&fr, 0, sizeof fr);
+            fr.width = c->width;
+            fr.height = c->height;
+            draw_frame(c, &fr, d, c->render_pixels);
+            if (c->view) {
+                c->view[0] = d->xDst;
+                c->view[1] = d->yDst;
+                c->view[2] = d->dxDst ? d->dxDst : fr.width;
+                c->view[3] = d->dyDst ? d->dyDst : fr.height;
+            }
+            return ICERR_OK;
+        }
+#endif
         if (!c->dec || !d || !d->lpbiSrc || !d->lpSrc)
             return ICERR_ERROR;
-        if (!iv41_decode(c->dec, d->lpSrc, (int)d->lpbiSrc->biSizeImage, &fr))
-            return ICERR_OK;            /* a frame that only updates the decoder's state */
+        {
+            int decoded, early = 0;
+#ifdef __wasm__
+            if (render_scope && getenv("CIV2_T025_COUNCIL_STATE_ONLY") &&
+                !(d->dwFlags & ICDECOMPRESS_PREROLL) && d->lpDst && d->lpbiDst &&
+                council_opaque_inter_header(d) && take_council_ready(c, c->width, c->height))
+                early = 1;
+#endif
+            if (early)
+                decoded = iv41_decode_opaque_state(c->dec, d->lpSrc, (int)d->lpbiSrc->biSizeImage,
+                                                   c->width, c->height, &fr);
+            else
+                decoded = iv41_decode(c->dec, d->lpSrc, (int)d->lpbiSrc->biSizeImage, &fr);
+            if (!decoded) {
+                if (early) c->council_early_take_no_picture++;
+                return ICERR_OK;
+            }
+            if (decoded == 2) c->council_output_elided++;
+            else if (early) c->council_early_take_full++;
+#ifdef __wasm__
+            if (!(d->dwFlags & ICDECOMPRESS_PREROLL) && d->lpDst && d->lpbiDst) {
+                if (early && (decoded == 2 ||
+                    (!fr.mask && !fr.has_transparency && fr.width == c->width && fr.height == c->height)))
+                    draw_frame(c, &fr, d, c->render_pixels);
+                else if (early || !draw_council_ready(c, &fr, d))
+                    draw_frame(c, &fr, d, NULL);
+                if (c->view) {
+                    c->view[0] = d->xDst;
+                    c->view[1] = d->yDst;
+                    c->view[2] = d->dxDst ? d->dxDst : fr.width;
+                    c->view[3] = d->dyDst ? d->dyDst : fr.height;
+                }
+            }
+#else
+            if (!(d->dwFlags & ICDECOMPRESS_PREROLL) && d->lpDst && d->lpbiDst) {
+                draw_frame(c, &fr, d, NULL);
+                if (c->view) {
+                    c->view[0] = d->xDst;
+                    c->view[1] = d->yDst;
+                    c->view[2] = d->dxDst ? d->dxDst : fr.width;
+                    c->view[3] = d->dyDst ? d->dyDst : fr.height;
+                }
+            }
+#endif
+        }
+        return ICERR_OK;
         if (getenv("CIV2_LOG_VIDEO"))
             plat_log("video: frame %dx%d -> dst %ldx%ld/%d at %p (%d,%d %dx%d) flags %lx\n", fr.width, fr.height,
                      (long)d->lpbiDst->biWidth, (long)d->lpbiDst->biHeight, d->lpbiDst->biBitCount, d->lpDst, d->xDst,
                      d->yDst, d->dxDst, d->dyDst, (unsigned long)d->dwFlags);
         if (!(d->dwFlags & ICDECOMPRESS_PREROLL) && d->lpDst && d->lpbiDst) {
-            draw_frame(c, &fr, d);
+            draw_frame(c, &fr, d, NULL);
             if (c->view) {              /* the game copies this area to the screen */
                 c->view[0] = d->xDst;
                 c->view[1] = d->yDst;
@@ -858,7 +1244,15 @@ LRESULT WINAPI ICClose(HIC h)
 { API_TRACE();
     Codec *c = obj_get((Handle)(uintptr_t)h, OBJ_CODEC);
     if (c) {
+#ifdef __wasm__
+        if (c->council_output_elided || c->council_early_take_full || c->council_early_take_no_picture)
+            plat_log("council-state-only elided=%lu full=%lu no_picture=%lu\n",
+                     c->council_output_elided, c->council_early_take_full, c->council_early_take_no_picture);
+#endif
         iv41_close(c->dec);
+#ifdef __wasm__
+        free(c->render_pixels);
+#endif
         free(c);
         obj_free((Handle)(uintptr_t)h);
     }

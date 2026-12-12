@@ -114,6 +114,19 @@ void HOST_API(host_minimize)(void);
  * browser); 0 it cannot be.  now 1: does it, and does not return (0: it
  * could not). */
 int HOST_API(host_restart)(int now);
+/* Standalone T015 browser media bridge. The frame ABI is intentionally
+ * opaque RGBA and remains separate from the later HRLD mask extension. */
+#ifdef __wasm__
+int HOST_API(host_modern_open)(const char *id, uint32_t *info);
+void HOST_API(host_modern_close)(void);
+int HOST_API(host_modern_audio)(uint32_t offset, void *dst, uint32_t bytes);
+int HOST_API(host_modern_frame)(uint32_t frame, void *rgba, uint32_t bytes);
+/* T025 explicit Council Shadow bridge; 0 keeps the legacy DIB authoritative. */
+int HOST_API(host_council_open)(const void *source, uint32_t size);
+int HOST_API(host_council_frame)(uint32_t frame, uint32_t last, uint32_t width, uint32_t height);
+void HOST_API(host_council_close)(void);
+int HOST_API(host_council_take)(uint32_t frame, uint32_t width, uint32_t height, void *rgba, uint32_t bytes);
+#endif
 /* (port_main.c: the program's arguments, for host_restart; not an import) */
 void host_save_args(int argc, char **argv);
 /* The user's own OpenCiv2 folder (no trailing separator; made where

@@ -981,6 +981,8 @@ export async function runGame(opts) {
 
     const wasi = makeWasi(fs, opts.args, opts.env, () => memory);
     const imports = {host, wasi_snapshot_preview1: wasi};
+    let code = 0;
+    try {
     const wasm = await opts.wasm;
     const {instance} = wasm instanceof WebAssembly.Module ? {instance: await WebAssembly.instantiate(wasm, imports)}
         : wasm instanceof Response
@@ -994,12 +996,10 @@ export async function runGame(opts) {
         throw new Error('no memory for the module');
 
     // -- the run: _start, and again after each wait, until the game exits
-    let code = 0;
     const stats = opts.stats || {};
     stats.busyMs = 0;           // time in the game's code
     stats.resumes = 0;          // its stack wound back after a wait
     let councilLongTasks = 0;  // bounded metadata-only diagnostics, opt-in
-    try {
     for (;;) {
         const t = performance.now();
         try {
@@ -1035,11 +1035,11 @@ export async function runGame(opts) {
     }
     } finally {
         councilTrial.dispose();councilStats();modern?.dispose();
+        host.host_music_stop();
+        unsubscribeVolume();
+        musicGain?.disconnect();
+        effectsGain?.disconnect();
+        masterGain?.disconnect();
     }
-    host.host_music_stop();
-    unsubscribeVolume();
-    musicGain?.disconnect();
-    effectsGain?.disconnect();
-    masterGain?.disconnect();
     return code;
 }

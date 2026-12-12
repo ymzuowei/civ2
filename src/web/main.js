@@ -923,10 +923,10 @@ async function play(store) {
     const hostedStandalone = !!remoteMedia;
     // Local loopback remains an explicit owner-only test path.
     const localReplayMediaTest = window.civ2TestStandaloneMedia === true &&
-        ['localhost','127.0.0.1'].includes(location.hostname) &&
+        ['localhost', '127.0.0.1'].includes(location.hostname) &&
         query.get('mediaStandalone') === '1';
     const localStandalone = !hostedStandalone && (!window.civ2Test || localReplayMediaTest) &&
-        ['localhost','127.0.0.1'].includes(location.hostname) && query.get('media')!=='original' &&
+        ['localhost', '127.0.0.1'].includes(location.hostname) && query.get('media')!=='original' &&
         (query.get('openingStandalone')==='1'||query.get('mediaStandalone')==='1') &&
         !['openingNative','councilShadow','councilEra','councilRender','councilStateOnly','mediaPack'].some(k=>query.has(k));
     const standaloneRequested = hostedStandalone || localStandalone;
@@ -941,7 +941,7 @@ async function play(store) {
         }catch(e){window.civ2StandaloneOpening={state:'UNAVAILABLE'};console.warn('Standalone opening:',e.message);}
         finally{range?.dispose();}
     }
-    const hrldStandalone=query.get('hrld')==='1'&&['localhost','127.0.0.1'].includes(location.hostname)&&!window.civ2Test;
+    const hrldStandalone=query.get('hrld')==='1'&&['localhost', '127.0.0.1'].includes(location.hostname)&&!window.civ2Test;
     if(query.get('hrld')==='1'&&!hrldStandalone)window.civ2HrldMedia={state:'LOCAL_ONLY'};
     let independentMedia=null;
     if(hrldStandalone){
@@ -1026,7 +1026,7 @@ async function play(store) {
     // Legacy T025 source-AVI-keyed shadow path remains available only when
     // the authenticated Worker has not selected the independent dual-pin mode.
     const automaticMedia = !standaloneRequested && !hrldStandalone && !window.civ2Test &&
-        (remoteMedia || ['localhost','127.0.0.1'].includes(location.hostname)) &&
+        (remoteMedia || ['localhost', '127.0.0.1'].includes(location.hostname)) &&
         query.get('media') !== 'original' &&
         !['openingNative','councilShadow','councilEra','councilRender','councilStateOnly','mediaPack'].some(k=>query.has(k));
     const packSource = automaticMedia && !standaloneRequested ? chooseOpeningSource(entries) : null;
@@ -1041,7 +1041,7 @@ async function play(store) {
     const councilTrace = new URLSearchParams(location.search).get('councilTrace') === '1';
     const memoryTrace = new URLSearchParams(location.search).get('memoryTrace') === '1';
     const perfTrace = new URLSearchParams(location.search).get('perfTrace') === '1';
-    if(query.get('throneBatch')==='1'&&!window.civ2Test&&['localhost','127.0.0.1'].includes(location.hostname))
+    if(query.get('throneBatch')==='1'&&!window.civ2Test&&['localhost', '127.0.0.1'].includes(location.hostname))
         env.CIV2_T025_THRONE_BATCH='1';
     if (introDiagnose)
         env.CIV2_LOG_VIDEO = '1';
@@ -1055,7 +1055,7 @@ async function play(store) {
         await window.civ2Test(fs, env);
     let code, councilClip=null, openingPair=null;
     let bundled=false;
-    const councilRender=automaticMedia||query.get('councilRender')==='1';
+    const councilRender = automaticMedia || query.get('councilRender') === '1';
     const councilEra=query.get('councilEra')??(['2','3'].includes(query.get('mediaPack'))?'auto':'0');
     try {
         // No picker or experimental UI in normal mode. Missing/mismatched pack
@@ -1080,7 +1080,7 @@ async function play(store) {
             if(!openingPair)delete env.CIV2_T025_OPENING_NATIVE;
         }
         // Explicit local diagnostic only, never the ordinary startup prompt.
-        else if (query.get('councilShadow') === '1' && (/^[012]$/.test(councilEra)||(councilEra==='auto'&&['2','3'].includes(query.get('mediaPack')))) && !window.civ2Test && ['localhost','127.0.0.1'].includes(location.hostname)) {
+        else if (query.get('councilShadow') === '1' && (/^[012]$/.test(councilEra)||(councilEra==='auto'&&['2','3'].includes(query.get('mediaPack')))) && !window.civ2Test && ['localhost', '127.0.0.1'].includes(location.hostname)) {
             const councilSource=chooseCouncilSource(entries,Number(councilEra));
             if(openingSource&&['1','2','3'].includes(query.get('mediaPack'))){
                 bundled=true;

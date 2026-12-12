@@ -91,17 +91,41 @@ export function validateSparseSlots(m,table){
         int(m.nativeScale,1,1e9)&&int(m.nativeRate,m.nativeScale,1e9)&&
         Array.isArray(m.slotToPicture)&&m.slotToPicture.length===m.nativeSlotCount&&
         Array.isArray(table.samples)&&table.samples.length===m.pictureCount,"SPARSE_SHAPE");
+    const starts=new Array(m.pictureCount);
     let next=0;
-    for(const picture of m.slotToPicture){
-        if(picture!==null){check(picture===next,"SPARSE_ORDER");next++;}
+    for(let nativeSlot=0;nativeSlot<m.nativeSlotCount;nativeSlot++){
+        const picture=m.slotToPicture[nativeSlot];
+        if(picture!==null){
+            check(picture===next,"SPARSE_ORDER");
+            starts[picture]=nativeSlot;
+            next++;
+        }
     }
-    check(next===m.pictureCount&&m.slotToPicture[0]===0&&next<m.nativeSlotCount,"SPARSE_COUNT");
+    check(next===m.pictureCount&&m.slotToPicture[0]===0,
+        "SPARSE_COUNT");
     const tick=m.nativeScale/m.nativeRate*1e6;
     for(let i=0;i<table.samples.length;i++){
         const p=table.samples[i];
-        check(Math.abs(p.ptsUs-i*tick)<=1000&&Math.abs(p.durationUs-tick)<=1000,"SPARSE_DENSE_CLOCK");
+        const expectedPts=starts[i]*tick;
+        const nextNativeSlot=i+1<table.samples.length?starts[i+1]:m.nativeSlotCount;
+        const expectedDuration=(nextNativeSlot-starts[i])*tick;
+        check(Math.abs(p.ptsUs-expectedPts)<=1000&&
+            Math.abs(p.durationUs-expectedDuration)<=1000,"SPARSE_NATIVE_CLOCK");
     }
     return Object.freeze({...m,slotToPicture:Object.freeze(m.slotToPicture.slice())});
+}
+
+export function densePictureTable(m,table){
+    const tick=m.nativeScale/m.nativeRate*1e6;
+    const duration=Math.round(tick);
+    check(m&&m.nativeStart===0&&m.nativeSlotCount===m.slotToPicture?.length&&
+        table?.nativeStart===0&&Array.isArray(table.samples)&&table.samples.length===m.pictureCount&&
+        tick>=1000000/120&&tick<=1000000&&Number.isSafeInteger(duration)&&duration>=1&&duration<=1000000,
+        "SPARSE_DENSE_TABLE_SHAPE");
+    const samples=table.samples.map((p,i)=>Object.freeze({...p,
+        ptsUs:Math.round(i*tick),durationUs:duration}));
+    check(samples[0]?.key===true&&samples[0].ptsUs===0,"SPARSE_DENSE_TABLE_FIRST_KEY");
+    return Object.freeze({...table,samples:Object.freeze(samples)});
 }
 
 export function sparseSourceMatches(source,m){

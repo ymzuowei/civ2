@@ -5096,7 +5096,7 @@ i8 DiploLeaderWindow::init_video()
 #ifdef __wasm__
   /* Admit only trusted HRLD virtual IDs; do not alter global path resolution. */
   if (found == 0 && getenv("CIV2_T015_INDEPENDENT_MEDIA") &&
-      hrld_leader_media_id((const char *)file_stem)) found = 1;
+      getenv("CIV2_T027_HRLD_MEDIA") && hrld_leader_media_id((const char *)file_stem)) found = 1;
 #endif
   if (found == 0) {
     result = 0;

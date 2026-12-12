@@ -177,7 +177,7 @@ for(const era of [1,2]){
     const sizes=[3,0,0,3,0,3,0];const h=Buffer.alloc(56);h.write('vids');h.writeUInt32LE(1,20);h.writeUInt32LE(15,24);h.writeUInt32LE(sizes.length,32);
     const avi=chunk('RIFF',Buffer.concat([Buffer.from('AVI '),list('hdrl',list('strl',chunk('strh',h))),list('movi',Buffer.concat(sizes.map(n=>chunk('00dc',Buffer.alloc(n)))))]));
     const sparseSlots={schema:1,nativeStart:0,nativeSlotCount:7,nativeScale:1,nativeRate:15,pictureCount:3,slotToPicture:[0,null,null,1,null,2,null]};
-    const table={nativeStart:0,samples:[0,1,2].map(i=>({ptsUs:Math.round(i*1e6/15),durationUs:66667}))};
+    const table={nativeStart:0,samples:[0,3,5].map((slot,i)=>({ptsUs:Math.round(slot*1e6/15),durationUs:Math.round((([3,5,7][i])-slot)*1e6/15),key:i===0}))};
     const x={...clip,scope:'WONDER00',table,sparseSlots};
     const {trial,stats}=fixture(x);
     assert.equal(await trial.open(new Uint8Array(avi)),true);
@@ -186,7 +186,7 @@ for(const era of [1,2]){
     assert.equal(trial.schedule(5,6,2,2),true);await settle();assert.deepEqual(stats().frames,[1,2]);
     assert.equal(trial.schedule(6,6,2,2),true);await settle();assert.deepEqual(stats().frames,[1,2]);
     trial.dispose();
-    const bad=fixture({...x,sparseSlots:{...sparseSlots,slotToPicture:[0,null,1,null,null,2,null]}});
+    const bad=fixture({...x,table:{nativeStart:0,samples:[0,2,5].map((slot,i)=>({ptsUs:Math.round(slot*1e6/15),durationUs:Math.round(([2,5,7][i]-slot)*1e6/15),key:i===0}))},sparseSlots:{...sparseSlots,slotToPicture:[0,null,1,null,null,2,null]}});
     assert.equal(await bad.trial.open(new Uint8Array(avi)),false);
     assert.equal(bad.trial.stats().lastFailure,'SPARSE_SOURCE_MAP');
     const prepared=[];

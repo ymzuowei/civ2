@@ -1,6 +1,6 @@
 // T015 production integration: exact reviewed Atlas, additive HD-only cache.
 // No legacy metadata replacement, numeric deletion, or files/meta store access.
-import {CHUNK, KEEP, sha256, prunePack, packFrom, download} from './hdpack.js';
+import {CHUNK, KEEP, sha256, prunePack, packFrom, download, packIndex} from './hdpack.js';
 export const T015 = Object.freeze({
     tag: 'v2026.11.08.1', fullSize: 249808905,
     fullSha: '9e1ec3b46b32f9926cac43e314ca0cd6a0115195bf474e8986a402323c42d007',
@@ -37,6 +37,47 @@ export function createProductionHd({contract=T015,digest=sha256,prune=prunePack,
         const [own,old]=await Promise.all([store.hdGet(KEY),store.hdGet('info')]);
         return sameMeta(own,meta(c))?own:
             old?.sha256===c.fullSha&&old.size===c.fullSize?old:null;
+    }
+    // Terrain Guide reads the already-verified additive T015 cache without
+    // triggering a download or materializing the full atlas in memory.
+    async function cachedReader(store){
+        if(!sameMeta(await store.hdGet(KEY),meta(c))) return null;
+        const cache=new Map();
+        const get=async k=>{
+            if(!Number.isSafeInteger(k)||k<0||k>=count(c.size)) fail('T015_CHUNK_INDEX');
+            if(!cache.has(k)){
+                const bytes=await store.hdGet(PREFIX+k), expected=Math.min(CHUNK,c.size-k*CHUNK);
+                if(!(bytes instanceof Uint8Array)||bytes.length!==expected) fail('T015_CHUNK');
+                if(cache.size>=2) cache.delete(cache.keys().next().value);
+                cache.set(k,bytes);
+            }
+            return cache.get(k);
+        };
+        const read=async(offset,size)=>{
+            if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(size)||offset<0||size<0||offset+size>c.size)
+                fail('T015_RANGE');
+            const out=new Uint8Array(size);
+            for(let at=0;at<size;){
+                const absolute=offset+at,k=Math.floor(absolute/CHUNK),bytes=await get(k);
+                const from=absolute%CHUNK,n=Math.min(size-at,bytes.length-from);
+                if(n<=0) fail('T015_CHUNK_RANGE');
+                out.set(bytes.subarray(from,from+n),at);at+=n;
+            }
+            return out;
+        };
+        const first=await read(0,12);
+        if(new TextDecoder().decode(first.subarray(0,8))!=='C2ATLAS1') fail('T015_MAGIC');
+        const entriesCount=new DataView(first.buffer,first.byteOffset,first.byteLength).getUint32(8,true);
+        if(entriesCount>100000) fail('T015_INDEX_COUNT');
+        const head=await read(0,780+entriesCount*180);
+        const entries=new Map(packIndex(head).map(e=>[e.key,e]));
+        const reader=async key=>{
+            const item=entries.get(key);
+            return item?read(item.off,item.len):null;
+        };
+        reader.has=key=>entries.has(key);
+        reader.entryCount=entries.size;
+        return reader;
     }
     async function load(store,pin,site,{progress=()=>{},report=()=>{}}={}){
         if(!isT015Pin(pin,c))fail('T015_PIN');
@@ -98,6 +139,6 @@ export function createProductionHd({contract=T015,digest=sha256,prune=prunePack,
             legacyKeysDeleted:0,fullChunksWritten:0,packMs:Math.round(performance.now()-start)});
         return bytes;
     }
-    return {availability,load};
+    return {availability,load,cachedReader};
 }
 export const productionHd=createProductionHd();

@@ -194,6 +194,7 @@ export async function runGame(opts) {
     opts.councilClip=null;
     const closeCouncil=()=>{councilTrial.close();councilStats();};
     const modern=opts.independentMedia||null;
+    let modernWidth=0,modernHeight=0;
     councilStats();
     const memoryTrace = !!opts.memoryTrace;
     const perfTrace = !!opts.perfTrace;
@@ -578,7 +579,7 @@ export async function runGame(opts) {
     const host = {
         host_init: () => 1,
         host_quit: ()=>{closeCouncil();modern?.close();},
-        host_modern_close: ()=>modern?.close(),
+        host_modern_close: ()=>{modernWidth=modernHeight=0;modern?.close();},
         host_modern_audio: (offset,ptr,len)=>{
             try{
                 const ok=!!modern?.audio(offset>>>0,wasm32Bytes(memory,ptr,len));
@@ -871,10 +872,13 @@ export async function runGame(opts) {
             if(!modern)return 0;
             try{
                 const name=cstr(id);
+                modernWidth=modernHeight=0;
                 return modern.open(name).then(info=>()=> {
                     if(info===null)return 2; /* exact allow-listed legacy fallback */
                     if(!info)return 0;
                     try{
+                        if(!Number.isInteger(info[0])||info[0]<1||info[0]>1024||!Number.isInteger(info[1])||info[1]<1||info[1]>768)return 0;
+                        modernWidth=info[0];modernHeight=info[1];
                         wasm32Words(memory,ptr,info.length).set(info);
                         if(t015MediaStats)t015MediaStats.openCalls++;
                         return 1;
@@ -892,6 +896,20 @@ export async function runGame(opts) {
                     wasm32Bytes(memory,ptr,len).set(result.rgba);
                     if(t015MediaStats)t015MediaStats.frameCalls++;
                     return 1;
+                }catch{return 0;}
+            },()=>()=>0);
+        },
+        host_hrld_frame: (frame,rgbaPtr,maskPtr)=>{
+            if(!modern||!modernWidth||!modernHeight)return 0;
+            const rgbaBytes=modernWidth*modernHeight*4,maskBytes=modernWidth*modernHeight;
+            return modern.frame(frame>>>0).then(result=>()=>{
+                if(result?.empty)return 2;
+                if(!result?.rgba||result.rgba.byteLength!==rgbaBytes||
+                   !(result.mask instanceof Uint8Array)||result.mask.byteLength!==maskBytes)return 0;
+                try{
+                    wasm32Bytes(memory,rgbaPtr,rgbaBytes).set(result.rgba);
+                    wasm32Bytes(memory,maskPtr,maskBytes).set(result.mask);
+                    return 3;
                 }catch{return 0;}
             },()=>()=>0);
         },
@@ -981,6 +999,8 @@ export async function runGame(opts) {
 
     const wasi = makeWasi(fs, opts.args, opts.env, () => memory);
     const imports = {host, wasi_snapshot_preview1: wasi};
+    let code = 0;
+    try {
     const wasm = await opts.wasm;
     const {instance} = wasm instanceof WebAssembly.Module ? {instance: await WebAssembly.instantiate(wasm, imports)}
         : wasm instanceof Response
@@ -994,12 +1014,10 @@ export async function runGame(opts) {
         throw new Error('no memory for the module');
 
     // -- the run: _start, and again after each wait, until the game exits
-    let code = 0;
     const stats = opts.stats || {};
     stats.busyMs = 0;           // time in the game's code
     stats.resumes = 0;          // its stack wound back after a wait
     let councilLongTasks = 0;  // bounded metadata-only diagnostics, opt-in
-    try {
     for (;;) {
         const t = performance.now();
         try {
@@ -1034,12 +1052,13 @@ export async function runGame(opts) {
         exports.asyncify_start_rewind(asyncData);
     }
     } finally {
-        councilTrial.dispose();councilStats();modern?.dispose();
+        host.host_music_stop();
+        unsubscribeVolume();
+        musicGain?.disconnect();
+        effectsGain?.disconnect();
+        masterGain?.disconnect();
+        councilTrial.dispose();
+        councilStats();
     }
-    host.host_music_stop();
-    unsubscribeVolume();
-    musicGain?.disconnect();
-    effectsGain?.disconnect();
-    masterGain?.disconnect();
     return code;
 }

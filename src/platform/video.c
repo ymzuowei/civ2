@@ -72,6 +72,7 @@ typedef struct {
 #ifdef __wasm__
     int council_trial;
     int modern;
+    int modern_mask;
 #endif
 } AviFile;
 #ifdef __wasm__
@@ -87,6 +88,23 @@ static void put32(unsigned char *p, DWORD n)
 static void put16(unsigned char *p, WORD n)
 { p[0]=(unsigned char)n;p[1]=(unsigned char)(n>>8); }
 static int trial_extra_name(const char *base);
+static int selected_council_name(const char *base);
+static int hrld_id(const char *id)
+{
+    static const char *const ids[] = { "HRLDAME", "HRLDAZT", "HRLDBAB", "HRLDCAR", "HRLDCEL", "HRLDCHI", "HRLDEGY", "HRLDENG", "HRLDFRE", "HRLDGER", "HRLDGRE", "HRLDIND", "HRLDJAP", "HRLDMON", "HRLDPER", "HRLDROM", "HRLDRUS", "HRLDSIO", "HRLDSPA", "HRLDVIK", "HRLDZUL" };
+    size_t i;
+    if (!id || strlen(id) != 7) return 0;
+    for (i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i)
+        if (!strncasecmp(id, ids[i], 7)) return 1;
+    return 0;
+}
+static int hrld_avi_name(const char *base)
+{
+    char id[8];
+    if (!base || strlen(base) != 11 || strcasecmp(base + 7, ".AVI")) return 0;
+    memcpy(id, base, 7); id[7] = 0;
+    return hrld_id(id);
+}
 static int modern_name(const char *name,char id[16])
 {
     const char *base=name,*p;
@@ -94,9 +112,13 @@ static int modern_name(const char *name,char id[16])
     if (!getenv("CIV2_T015_INDEPENDENT_MEDIA")) return 0;
     for(p=name;*p;p++) if(*p=='/'||*p=='\\') base=p+1;
     n=strlen(base);
+    if(getenv("CIV2_T025_COUNCIL_SHADOW") && selected_council_name(base)) return 0;
+    if(getenv("CIV2_T025_EXTENDED_MEDIA") && trial_extra_name(base)) return 0;
     if(n<5||n-4>=16||strcasecmp(base+n-4,".AVI")) return 0;
-    if(strcasecmp(base,"COUNCIL0.AVI")&&strcasecmp(base,"COUNCIL1.AVI")&&strcasecmp(base,"COUNCIL2.AVI")&&
-       !trial_extra_name(base)) return 0;
+    if(getenv("CIV2_T027_HRLD_MEDIA")) {
+        if(!hrld_avi_name(base)) return 0;
+    } else if(strcasecmp(base,"COUNCIL0.AVI")&&strcasecmp(base,"COUNCIL1.AVI")&&strcasecmp(base,"COUNCIL2.AVI")&&
+              !trial_extra_name(base)) return 0;
     for(i=0;i<n-4;i++) id[i]=(char)toupper((unsigned char)base[i]);
     id[n-4]=0;return 1;
 }
@@ -108,7 +130,7 @@ static HRESULT modern_open(PAVIFILE *pf,const char *id)
     if(modern_owner||media_trial_owner) return AVIERR_FILEOPEN;
     status=host_modern_open(id,v);
     if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-host-open id=%s status=%d\\n",id,status);
-    if(status==2) return AVIERR_NODATA; /* known non-converted clip: legacy only */
+    if(status==2) return hrld_id(id) ? AVIERR_FILEOPEN : AVIERR_NODATA; /* HRLD fails closed; other clips retain legacy */
     if(status!=1) return AVIERR_FILEOPEN;
     if(!v[0]||v[0]>1024||!v[1]||v[1]>768||!v[2]||v[2]>v[3]||
        (uint64_t)v[3]>(uint64_t)v[2]*120||v[3]>1000000000u||!v[4]||v[4]>36000||
@@ -121,7 +143,7 @@ static HRESULT modern_open(PAVIFILE *pf,const char *id)
     }
     a=calloc(1,sizeof *a);
     if(!a){host_modern_close();return AVIERR_FILEOPEN;}
-    a->modern=1;a->nstreams=v[5]?2:1;
+    a->modern=1;a->modern_mask=hrld_id(id);a->nstreams=v[5]?2:1;
     s=&a->streams[0];s->n=(int)v[4];
     put32(s->strh,FCC('v','i','d','s'));put32(s->strh+4,MODERN_FCC);
     put32(s->strh+20,v[2]);put32(s->strh+24,v[3]);put32(s->strh+32,v[4]);put32(s->strh+36,4);
@@ -160,6 +182,17 @@ static int trial_extra_name(const char *base)
     return strlen(base)==12 && !strncasecmp(base,"WONDER",6) &&
            base[6]>='0' && base[6]<='2' && base[7]>='0' && base[7]<='9' &&
            (base[6]!='2' || base[7]<='7') && !strcasecmp(base+8,".AVI");
+}
+static int selected_council_name(const char *base)
+{
+    const char *era = getenv("CIV2_T025_COUNCIL_ERA");
+    const char *selected = !era || !strcmp(era,"0") ? "COUNCIL0.AVI" :
+                           !strcmp(era,"1") ? "COUNCIL1.AVI" :
+                           !strcmp(era,"2") ? "COUNCIL2.AVI" : NULL;
+    if (selected) return !strcasecmp(base,selected);
+    return era && !strcmp(era,"auto") &&
+        (!strcasecmp(base,"COUNCIL0.AVI") || !strcasecmp(base,"COUNCIL1.AVI") ||
+         !strcasecmp(base,"COUNCIL2.AVI"));
 }
 #endif
 
@@ -234,19 +267,33 @@ HRESULT WINAPI AVIFileOpenA(PAVIFILE *pf, LPCSTR name, UINT mode, LPCLSID handle
         council_open_at = GetTickCount();
     (void)mode; (void)handler;
     *pf = 0;
+    f = NULL;
 #ifdef __wasm__
     char modern_id[16];
     if(modern_name(name,modern_id)){
-        if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-open id=%s\\n",modern_id);
-        HRESULT modern_result=modern_open(pf,modern_id);
-        if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-open-result id=%s hr=%08lx\\n",modern_id,(unsigned long)modern_result);
-        if(modern_result!=AVIERR_NODATA) return modern_result;
-        /* Only the explicitly classified, not-yet-converted exceptions may
-           reach the original file parser. Missing/bad converted media fails closed. */
+        if(hrld_id(modern_id)){
+            /* Preserve a real installed AVI; use the virtual bridge only when absent. */
+            plat_host_path(name,host,sizeof host,0);
+            f=fopen(host,"rb");
+            if(!f){
+                HRESULT modern_result=modern_open(pf,modern_id);
+                if(getenv("CIV2_LOG_VIDEO")) plat_log("t027-hrld-open-result id=%s hr=%08lx\\n",modern_id,(unsigned long)modern_result);
+                return modern_result;
+            }
+        }else{
+            if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-open id=%s\\n",modern_id);
+            HRESULT modern_result=modern_open(pf,modern_id);
+            if(getenv("CIV2_LOG_VIDEO")) plat_log("t015-modern-open-result id=%s hr=%08lx\\n",modern_id,(unsigned long)modern_result);
+            if(modern_result!=AVIERR_NODATA) return modern_result;
+            /* Only the explicitly classified, not-yet-converted exceptions may
+               reach the original file parser. Missing/bad converted media fails closed. */
+        }
     }
 #endif
-    plat_host_path(name, host, sizeof host, 0);
-    f = fopen(host, "rb");
+    if(!f){
+        plat_host_path(name, host, sizeof host, 0);
+        f = fopen(host, "rb");
+    }
     if (!f) {
         plat_log("AVIFileOpen(%s): cannot open %s\n", name, host);
         return AVIERR_FILEOPEN;
@@ -555,12 +602,17 @@ typedef struct {
     int width, height;
 #ifdef __wasm__
     int modern;
+    int modern_mask;
 #endif
     RGBQUAD pal[256];
     unsigned char lut[32768];   /* RGB 5:5:5 -> palette index */
     int lut_ok;
     unsigned char *render_pixels; /* one reusable bounded RGBA scratch, freed with codec */
     size_t render_capacity;
+#ifdef __wasm__
+    unsigned char *render_mask; /* optional 1=transparent ZMSK plane */
+    size_t render_mask_capacity;
+#endif
     unsigned long council_output_elided, council_early_take_full, council_early_take_no_picture;
     int32_t *view;              /* where to report the area drawn: x, y, width, height */
 } Codec;
@@ -846,8 +898,11 @@ static void draw_frame_rgb(Codec *c, const Iv41Frame *fr, const ICDECOMPRESSEX *
                     if (rgba) {
                         /* The caller already proved original and modern opacity.
                            Do not convert the unused legacy YUV on a modern hit. */
-                        const unsigned char *p = rgba + ((size_t)y * fr->width + x) * 4;
-                        px = 0xff000000u | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+                        /* ZMSK 1=transparent, 0=opaque; exclude before HD smoothing. */
+                        if (!fr->mask || !fr->mask[(size_t)y * fr->width + x]) {
+                            const unsigned char *p = rgba + ((size_t)y * fr->width + x) * 4;
+                            px = 0xff000000u | (uint32_t)p[0] << 16 | (uint32_t)p[1] << 8 | p[2];
+                        }
                     } else {
                         int Y = fr->y[y * fr->y_stride + x], U = fr->u[(y >> 2) * fr->uv_stride + (x >> 2)] - 128,
                             V = fr->v[(y >> 2) * fr->uv_stride + (x >> 2)] - 128;
@@ -909,6 +964,13 @@ static void draw_frame_rgb(Codec *c, const Iv41Frame *fr, const ICDECOMPRESSEX *
             if (tx < 0 || tx >= w || sx < 0 || sx >= fr->width)
                 continue;
             if (rgba) {
+                /* Keep the destination untouched for transparent mask pixels. */
+                if (fr->mask && fr->mask[(size_t)sy * fr->width + sx]) {
+                    if (run >= 0 && bm && !smooth)
+                        frame_run(bm, &sm, plane, run, run_end, ty);
+                    run = -1;
+                    continue;
+                }
                 const unsigned char *p = rgba + ((size_t)sy * fr->width + sx) * 4;
                 r = p[0]; g = p[1]; b = p[2];
             } else {
@@ -1014,7 +1076,7 @@ HIC WINAPI ICLocate(DWORD type, DWORD handler, LPBITMAPINFOHEADER in, LPBITMAPIN
 #ifdef __wasm__
     if(modern_owner&&in&&in->biCompression==MODERN_FCC&&handler==MODERN_FCC){
         c=calloc(1,sizeof *c);if(!c)return 0;
-        c->modern=1;c->width=in->biWidth;c->height=in->biHeight;
+        c->modern=1;c->modern_mask=modern_owner->modern_mask;c->width=in->biWidth;c->height=in->biHeight;
         video_palette(c->pal);return (HIC)(uintptr_t)obj_new(OBJ_CODEC,c);
     }
 #endif
@@ -1094,18 +1156,27 @@ LRESULT WINAPI ICSendMessage(HIC h, UINT msg, DWORD_PTR a, DWORD_PTR b)
         int decoded, early = 0;
 #ifdef __wasm__
         if(c->modern){
-            size_t bytes;int status;
+            size_t bytes,mask_bytes;int status;
             if(!modern_owner||!d||!d->lpbiSrc||!d->lpSrc||d->lpbiSrc->biSizeImage!=4)return ICERR_ERROR;
             if((d->dwFlags&ICDECOMPRESS_PREROLL)||!d->lpDst||!d->lpbiDst)return ICERR_OK;
             bytes=(size_t)c->width*c->height*4;
+            mask_bytes=(size_t)c->width*c->height;
             if(c->render_capacity!=bytes){
                 unsigned char *p=realloc(c->render_pixels,bytes);if(!p)return ICERR_ERROR;
                 c->render_pixels=p;c->render_capacity=bytes;
             }
-            status=host_modern_frame(rd32(d->lpSrc),c->render_pixels,(uint32_t)bytes);
+            if(c->modern_mask&&c->render_mask_capacity!=mask_bytes){
+                unsigned char *p=realloc(c->render_mask,mask_bytes);if(!p)return ICERR_ERROR;
+                c->render_mask=p;c->render_mask_capacity=mask_bytes;
+            }
+            status=c->modern_mask ?
+                host_hrld_frame(rd32(d->lpSrc),c->render_pixels,c->render_mask) :
+                host_modern_frame(rd32(d->lpSrc),c->render_pixels,(uint32_t)bytes);
             if(status==2)return ICERR_OK; /* original empty-picture slot */
-            if(status!=1)return 1;
+            if(status!=1&&status!=3)return 1;
+            if(c->modern_mask&&status!=3)return ICERR_ERROR;
             memset(&fr,0,sizeof fr);fr.width=c->width;fr.height=c->height;
+            if(status==3){fr.mask=c->render_mask;fr.has_transparency=1;}
             draw_frame_rgb(c,&fr,d,c->render_pixels);
             if(c->view){c->view[0]=d->xDst;c->view[1]=d->yDst;
                 c->view[2]=d->dxDst?d->dxDst:fr.width;c->view[3]=d->dyDst?d->dyDst:fr.height;}
@@ -1175,6 +1246,9 @@ LRESULT WINAPI ICClose(HIC h)
                      c->council_output_elided, c->council_early_take_full, c->council_early_take_no_picture);
         iv41_close(c->dec);
         free(c->render_pixels);
+#ifdef __wasm__
+        free(c->render_mask);
+#endif
         free(c);
         obj_free((Handle)(uintptr_t)h);
     }

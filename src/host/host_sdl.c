@@ -44,6 +44,13 @@ int w2c_host_host_modern_frame(uint32_t frame, void *rgba, uint32_t bytes)
     (void)bytes;
     return 0;
 }
+int w2c_host_host_hrld_frame(uint32_t frame, void *rgba, void *mask)
+{
+    (void)frame;
+    (void)rgba;
+    (void)mask;
+    return 0;
+}
 
 static SDL_Window *window;
 static SDL_Renderer *renderer;

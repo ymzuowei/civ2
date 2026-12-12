@@ -941,9 +941,25 @@ void __cdecl city_assign_default_name(int city)
   do {
     attempt++;
     if (2 < attempt) break;
-    leaders[civs[civ].tribe].city_name_index = leaders[civs[civ].tribe].city_name_index + 1
-    ;
-    skip_count = (uint)leaders[civs[civ].tribe].city_name_index;
+    /* CIV2-T017: this per-tribe counter is a SIGNED byte and CITY.TXT
+       plus EXTRA are finite for every tribe (including all AI opponents).
+       Never wrap or RESTART names at the first one after exhaustion: that
+       would duplicate existing cities. The stable city-slot fallback below
+       safely covers all subsequent cities. Do not change the separate
+       world-wide 255-city limit or the serialized leader structure. */
+    /* New games initialize the counter to zero in civ_create/game_new.
+       A negative saved byte means corrupt/overflowed legacy progress:
+       never restart the list and repeat already used city names. */
+    if (leaders[civs[civ].tribe].city_name_index < 0 ||
+        leaders[civs[civ].tribe].city_name_index >= 120) {
+      /* Nothing to open/close: the 121st and later city of this tribe
+         receive a stable fallback without touching the text parser. */
+      if (!cities[city].name[0])
+        snprintf(cities[city].name, sizeof cities[city].name, "City %03d", city + 1);
+      return;
+    }
+    leaders[civs[civ].tribe].city_name_index++;
+    skip_count = (uint)(unsigned char)leaders[civs[civ].tribe].city_name_index;
     __chdir(((i8 *)&net_map_lock_slots_block.scenario_dir_path));
     result = text_open_section((const char *)&str_city,(const char *)section_name);
     if (result != 0) {
@@ -959,10 +975,8 @@ void __cdecl city_assign_default_name(int city)
     }
     if (0 < (int)skip_count) {
       result = text_open_section(0,(const char *)&str_extra);
-      if (result != 0) {
-        leaders[civs[civ].tribe].city_name_index = '\0';
-        continue;
-      }
+      if (result != 0)
+        break; /* No EXTRA section: generate the next unique slot name. */
       for (; 0 < (int)skip_count; skip_count--) {
         text_read_line(1);
         len = _strlen(textbuf.buf);
@@ -970,14 +984,23 @@ void __cdecl city_assign_default_name(int city)
         break;
       }
     }
-    if ((int)skip_count < 1) {
+    if ((int)skip_count < 1 && textbuf.buf[0] && textbuf.buf[0] != '@') {
       _memset(cities[city].name,0,0x10);
       _strncpy(cities[city].name,textbuf.buf,0xf);
       break;
     }
-    leaders[civs[civ].tribe].city_name_index = '\0';
+    /* Both named lists ended without another usable entry. Do not reset
+       the index to 0 and reuse Shanghai/another tribe's first name. */
+    break;
   } while( true );
   text_close_file();
+  /* A finite CITY.TXT/@EXTRA list may be exhausted for the player's tribe
+     OR an AI opponent. A deleted/malformed list may fail altogether. Never
+     leave the new city with an empty name or read past the end of a section.
+     The city slot is unique across all 8 civilizations and <255, including
+     load/replay, so the fallback fits the classic 15-byte name field. */
+  if (!cities[city].name[0])
+    snprintf(cities[city].name, sizeof cities[city].name, "City %03d", city + 1);
   return;
 }
 
@@ -1327,6 +1350,14 @@ void __cdecl city_delete(uptr city,i32 from_network)
       x2 = (int)cities[city].x;
       y2 = (int)cities[city].y;
       civ = (iptr)cities[city].owner;
+      const char *city_detail = getenv("CIV2_CITY_TRACE_DETAIL");
+      const bool trace_detail = city_detail && strcmp(city_detail,"1") == 0;
+      const unsigned int delete_before = trace_detail ? (unsigned int)tile_improvements(x2,y2) & 0xffU : 0;
+      if (trace_detail) {
+        fprintf(stderr,"CIV2_CITY_TRACE delete-before tile=%d,%d turn=%d improvements=0x%02x special=0x%02x\n",
+                x2,y2,(int)game.turn,delete_before,delete_before & 0x42U);
+        fflush(stderr);
+      }
       civs[civ].num_cities--;
       do {
         unit = (iptr)game.num_units;
@@ -1357,6 +1388,12 @@ void __cdecl city_delete(uptr city,i32 from_network)
                 nearby_civs = 0;
                 net_batch_begin();
                 tile_set_improvements(x2,y2,2,0,1);
+                if (trace_detail) {
+                  const unsigned int after = (unsigned int)tile_improvements(x2,y2) & 0xffU;
+                  fprintf(stderr,"CIV2_CITY_TRACE delete-after tile=%d,%d turn=%d before=0x%02x after=0x%02x city-present=%d special=0x%02x\n",
+                          x2,y2,(int)game.turn,delete_before,after,city_at(x2,y2) >= 0,after & 0x42U);
+                  fflush(stderr);
+                }
                 for (city2 = 0; city2 < 0x2d; city2++) {
                   x = map_wrap_x(dir_dy_table_block.city_tile_dx_table[city2] + x2);
                   y = dir_dy_table_block.city_tile_dy_table[city2] + y2;
@@ -1400,6 +1437,15 @@ void __cdecl city_delete(uptr city,i32 from_network)
                   net_send_message(NM_CITYWIN_DELETED,0xff,city,0,0,0,0,0,0,0);
                   net_send_message(NM_CITYWIN_REDRAW,0xff,0,0,0,0,0,0,0,0);
                   XD_FlushSendBuffer(5000);
+                }
+                /* B020: all deletion paths, including capture and famine. */
+                const char *city_trace = getenv("CIV2_CITY_TRACE");
+                if (city_trace && strcmp(city_trace,"1") == 0) {
+                  const unsigned int impr = (unsigned int)tile_improvements(x2,y2);
+                  fprintf(stderr,"CIV2_CITY_TRACE delete city-present=%d city-owner-present=%d improvements=0x%02x special=0x%02x\n",
+                          city_at(x2,y2) >= 0, tile_city_owner(x2,y2) >= 0,
+                          impr & 0xffU, impr & 0x42U);
+                  fflush(stderr);
                 }
                 net.city_delete_busy = 0;
                 return;

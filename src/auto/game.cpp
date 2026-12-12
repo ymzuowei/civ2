@@ -2,6 +2,9 @@
  * (tools/gen_c.py, now edited directly), in address order. */
 #include "auto_common.h"
 #include "../platform/hd.h"
+#ifdef __wasm__
+extern "C" int __attribute__((import_module("host"), import_name("host_opening_video"))) host_opening_video(void);
+#endif
 
 /* 0041325d auto */
 void __cdecl eot_blink_timer_tick(void)
@@ -958,6 +961,10 @@ void __cdecl intro_play_opening_video(void)
   RECT screen_rect2;
   int open_rc;
   const char *browser_skip_intro = getenv("CIV2_SKIP_OPENING");
+  /* Only the Web host may request the player's own AVI in HD mode.
+     Native desktop keeps its existing HD default; no user media is copied
+     into the public build or derived from the optional HD art pack. */
+  const char *browser_hd_opening = getenv("CIV2_BROWSER_HD_OPENING");
   
   player.construct();
   /* BF-297 (Peter Johnson's ledger): the audio's flags start clear, as the
@@ -973,6 +980,25 @@ void __cdecl intro_play_opening_video(void)
   ON_SCOPE_EXIT(dll.free());
   gfx_get_screen_rect(&screen_rect2);
   intro.video_player = &player;
+#ifdef __wasm__
+  /* Independent, verified browser opening: no original AVI or CIV2ART
+     discovery is necessary. The host can return failure (0), completed (1)
+     or explicit skip (2). Never fall back to an original movie in this mode. */
+  const char *standalone_opening = getenv("CIV2_T015_STANDALONE_OPENING");
+  if (standalone_opening && standalone_opening[0] == '1' && !standalone_opening[1] &&
+      game.multiplayer <= 2) {
+    int outcome = 0;
+    if (!(browser_skip_intro && browser_skip_intro[0] == '1' && !browser_skip_intro[1]))
+      outcome = host_opening_video();
+    player.palette.new_version();
+    intro.video_player = 0;
+    if (outcome == 1) {
+      intro.theme_started = 1;
+      snd_play_effect(SND_MENULOOP,0,1,0);
+    }
+    return;
+  }
+#endif
   str_clear((char *)path);
   str_append((char *)path,(const char *)&str_civ2_civ2art_dll);
   found = file_resolve_path((const char *)path);
@@ -981,17 +1007,39 @@ void __cdecl intro_play_opening_video(void)
     str_clear((char *)path);
     str_append((char *)path,(const char *)&str_civ2_video_opening_avi);
     found = file_resolve_path((const char *)path);
-    /* (port) HD art skips the original opening, preserving the palette's
-       single random call. In the browser, do the same by default: when
-       OPENING.AVI renders black, its modal window otherwise blocks the
-       main menu until a user click. ?intro=play removes this env flag.
-       Native desktop builds are unchanged (no flag by default).
-       Keep the same palette/RNG path as the existing HD skip. */
-    if (found != 0 && (hd_art ||
-        (browser_skip_intro && browser_skip_intro[0] == '1' && !browser_skip_intro[1]))) {
+    /* Native desktop continues to skip the original AVI in HD art mode,
+       keeping its old palette/RNG path. The Web host explicitly permits the
+       player's locally installed OPENING.AVI in HD mode after its WebAudio
+       gesture gate; without that opt-in, this path stays unchanged.
+       ?intro=skip always wins even if both variables are present. */
+    if (found != 0 &&
+        ((browser_skip_intro && browser_skip_intro[0] == '1' && !browser_skip_intro[1]) ||
+         (hd_art && !(browser_hd_opening &&
+                      browser_hd_opening[0] == '1' && !browser_hd_opening[1])))) {
       player.palette.new_version();
       found = 0;
     }
+#ifdef __wasm__
+    /* T025: explicit browser-only candidate. Preserve the native startup
+       site, DLL discovery and explicit skip precedence; any other result
+       takes the original AVI path. This uses the existing skip-path palette
+       increment, not a claim of normal-playback RNG equivalence. */
+    const char *modern_opening = getenv("CIV2_T025_OPENING_NATIVE");
+    if (found != 0 && modern_opening && modern_opening[0] == '1' && !modern_opening[1] &&
+        game.multiplayer <= 2) {
+      int outcome = host_opening_video();
+      if (outcome == 1 || outcome == 2) {
+        player.palette.new_version();
+        intro.video_player = 0;
+        if (outcome == 1) {
+          intro.theme_started = 1;
+          snd_play_effect(SND_MENULOOP,0,1,0);
+        }
+        dll.dll_handle_free();
+        return;
+      }
+    }
+#endif
     if (found != 0) {
       ((WndBase *)&host_wnd)->create_with_cmd_proc((const char *)&str_empty_82,0x800,0,0,screen_rect2.right,screen_rect2.bottom + 5,(GamePalette *)&game_palette_block.game_palette);
       ((WndBase *)&host_wnd)->set_bg_color(0);
@@ -1809,13 +1857,24 @@ void __cdecl game_autosave(int civ)
   char *leader_name;
   i8 backup_path[0x200];  /* BF-046 (Peter Johnson's ledger): the original's
                              80, less than its label */
+  char previous_dir[260];
+  int routed;
   
   if (human_civ[0] == civ) {
+    /* Keep original autosave filenames and backup rotation in the current
+     * campaign's last successful Save (or Load) folder. */
+    routed = game_save_autosave_enter(previous_dir, sizeof previous_dir);
+    if (routed < 0)
+      return; /* Missing folder: do not overwrite a root autosave instead. */
     save_set_file_ext(0);
     text_clear();
     leader_name = civ_leader_name(civ);
     text_append(leader_name);
-    textbuf.buf[2] = 0;
+    /* The original two-byte cut split a three-byte Han character in
+     * UTF-8 locales. Match Save As: two complete leader characters,
+     * still exactly two bytes for legacy single-byte translations.
+     * Use the identical prefix for current and rotated backup SAVs. */
+    textbuf.buf[game_save_leader_prefix_bytes(textbuf.buf)] = 0;
     str_trim((char *)&textbuf.buf);
     text_append((const char *)&str_empty_99);
     text_append_label(0x5c);
@@ -1830,6 +1889,8 @@ void __cdecl game_autosave(int civ)
       crt_rename(textbuf.buf,backup_path);
     }
     save_write_game((const char *)&textbuf.buf,0);
+    if (routed > 0)
+      game_save_autosave_leave(previous_dir);
   }
   return;
 }
@@ -3580,6 +3641,8 @@ void __cdecl game_init_new(void)
   iptr j;
   iptr leader;
   
+  /* A new game must not reuse the previous campaign's autosave folder. */
+  game_save_autosave_reset();
   scenario_reset_params();
   destroyed_civs_clear();
   for (leader = 0; leader < 8; leader++) {

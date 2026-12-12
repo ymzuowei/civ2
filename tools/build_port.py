@@ -152,10 +152,25 @@ def windows_resources(cc, obj):
     return o
 
 
+def ensure_language_fonts():
+    """Regenerate missing UTF-8 glyph subsets before packaging or linking.
+
+    Translation additions can outgrow the checked-in CJK subsets. The
+    generator uses pinned, hash-verified OFL sources and needs no installed
+    fontTools package; it fetches its pinned wheel when regeneration is needed.
+    """
+    script = os.path.join(ROOT, 'tools', 'lang_fonts.py')
+    check = subprocess.run([sys.executable, script, '--check'], cwd=ROOT)
+    if check.returncode:
+        run([sys.executable, script])
+        run([sys.executable, script, '--check'])
+
+
 def exe(cross_windows=False):
     """build/OpenCiv2: compile the generated C with the host runtime.
     cross_windows: build/OpenCiv2.exe with MinGW-w64 and SDL2's MinGW
     release (tools/fetch-toolchain.sh windows), e.g. on Linux."""
+    ensure_language_fonts()
     windows = cross_windows or on_windows()
     if cross_windows:
         cc = os.environ.get('CC') or 'x86_64-w64-mingw32-gcc'
@@ -255,6 +270,7 @@ def exe(cross_windows=False):
 
 
 def pack():
+    ensure_language_fonts()
     import tarfile
     out = os.path.join(ROOT, 'dist', 'OpenCiv2-src.tar.gz')
     os.makedirs(os.path.dirname(out), exist_ok=True)

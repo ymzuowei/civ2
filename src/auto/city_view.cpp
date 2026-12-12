@@ -1001,6 +1001,10 @@ void WonderMovieWindow::play()
     }
     str_append_int(path,wonder_index);
     str_concat(path,str_avi_2);
+#ifdef __wasm__
+    if(getenv("CIV2_T015_INDEPENDENT_MEDIA")) found=1;
+    else
+#endif
     found = file_resolve_path((const char *)path);
     if (found != 0) {
       window.wnd_handlers.set_lbuttonup_handler((WndMouseFn)wonder_movie_on_lbuttonup);
@@ -1035,6 +1039,12 @@ void WonderMovieWindow::play()
       }
       else if (open_result == -0x7ffbfeac) {
         popup_game((const char *)&str_vfwnotregistered_5);
+      }
+      else {
+        /* In independent-media mode the three documented Wonder exceptions
+           may have no AVI fallback. Report the failure instead of silently
+           leaving the player window unshown and returning with no feedback. */
+        popup_game("The wonder movie could not be opened.");
       }
     }
   }

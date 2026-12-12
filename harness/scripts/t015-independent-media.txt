@@ -1,0 +1,53 @@
+# New game with default choices, then the first turns.  Virtual-time replay.
+wait 8000
+shot 00-menu
+key Return              # Start a New Game
+wait 3000
+shot 01-worldsize
+key Return              # Normal world
+wait 3000
+shot 02-difficulty
+key Return
+wait 3000
+shot 03-competition
+key Return
+wait 3000
+shot 04-aggression
+key Return
+wait 3000
+shot 05-rules
+key Return
+wait 3000
+shot 06-gender
+key Return
+wait 3000
+shot 07-tribe
+key Return
+wait 3000
+shot 08-name
+key Return
+wait 5000
+shot 09-citystyle
+key Return
+wait 600000             # world generation (paced by idle message-loop iterations)
+shot 10-intro
+key Return
+wait 5000
+shot 11-tutorial
+key Return
+wait 5000
+shot 12-map
+# T015 Opening uses its standalone MP4 path. Opening the Council dialog alone
+# does not request an advisor movie; explicitly select Military to exercise
+# the AVI-compatible V3 video + V4 PCM bridge with original AVI files absent.
+call council_show 516570 1 0
+wait 2000
+shot t015-council
+click 102 229            # Military advisor speaks; canonical m-council trigger.
+wait 3000
+shot t015-council-advisor
+wait 6000
+shot t015-council-advisor-late
+click 299 364            # Close Council dialog.
+wait 1000
+quit

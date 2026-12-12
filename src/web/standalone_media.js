@@ -30,7 +30,9 @@ export async function readIndependentDirectory(video,companion,pin,{subtle=globa
     const n=new DataView(p.buffer).getUint32(8,true);
     check(int(n,1,HEADER)&&12+n<=companion.size,'MODERN_HEADER');
     const head=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(await read(companion,12,n)));
-    check(head.schema===1&&head.scope==='STANDALONE_NATIVE_EVENTS'&&
+    check(head.schema===2&&head.scope==='STANDALONE_NATIVE_EVENTS'&&
+        head.clockModels?.video==='DENSE_PICTURE'&&head.clockModels?.event==='NATIVE_SLOT'&&
+        head.clockModels?.audio==='NATIVE_PCM_OR_VERIFIED_SILENCE'&&
         head.videoPack?.sha256===videoPin.sha&&head.videoPack.bytes===video.size&&
         Array.isArray(head.clips)&&int(head.clips.length,1,36),'MODERN_DIRECTORY');
     const rows=new Map();let audioEnd=0,videoEnd=0;

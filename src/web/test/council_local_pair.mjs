@@ -82,7 +82,7 @@ assert.equal(chooseCouncilSource([['COUNCIL3.AVI',{data:source}]],3),null);
     await assert.rejects(readLazyMediaPack(pack([{...w,clipId:'WONDER28'}]),source,{...options,extended:true}),/PACK_LAYOUT/);
     await assert.rejects(readLazyMediaPack(pack([{...w,opacityProof:null}]),source,{...options,extended:true}),/PACK_LAYOUT/);
     await assert.rejects(readLazyMediaPack(blob,source,options),/PACK_MAGIC/);
-    const sparse={...w,schema:2,qualityProfile:'T025-sparse-CRF20-v1',audioMode:'NATIVE_ORIGINAL_ONLY',
+    const sparse={...w,table:{...w.table,samples:[{...w.table.samples[0],durationUs:200000}]},schema:2,qualityProfile:'T025-sparse-CRF20-v1',audioMode:'NATIVE_ORIGINAL_ONLY',
         sparseSlots:{schema:1,nativeStart:0,nativeSlotCount:3,nativeScale:1,nativeRate:15,pictureCount:1,slotToPicture:[0,null,null]}};
     const sp=await readLazyMediaPack(pack([sparse]),source,{...options,extended:true});
     assert.deepEqual((await sp.council.load(sha,2)).sparseSlots.slotToPicture,[0,null,null]);sp.council.dispose();

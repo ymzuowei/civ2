@@ -48,11 +48,11 @@ class T025NativeIntegration(unittest.TestCase):
 
     def test_owner_local_shadow_does_not_change_default_startup(self):
         self.assertIn("query.get('councilShadow') === '1'", self.main)
-        self.assertIn("['localhost', '127.0.0.1'].includes(location.hostname)", self.main)
+        self.assertRegex(self.main, r"\['localhost',\s*'127\.0\.0\.1'\]\.includes\(location\.hostname\)")
         self.assertIn("!window.civ2Test", self.main)
         self.assertIn("chooseLocalCouncilShadow", self.main)
         self.assertIn("chooseLocalMediaPack", self.main)
-        self.assertIn("mediaPack === '3'", self.main)
+        self.assertRegex(self.main, r"query\.get\('mediaPack'\)\s*===\s*'3'")
         self.assertIn("CIV2_T025_EXTENDED_MEDIA", self.main)
         self.assertIn("CIV2_T025_COUNCIL_SHADOW", self.main)
         self.assertIn("CIV2_T015_INDEPENDENT_MEDIA", self.main)
@@ -75,7 +75,7 @@ class T025NativeIntegration(unittest.TestCase):
         self.assertIn("draw_council_ready", self.video)
         self.assertIn("render_scope", self.video)
         self.assertIn("CIV2_T025_COUNCIL_RENDER", self.video)
-        self.assertIn("query.get('councilRender') === '1'", self.main)
+        self.assertRegex(self.main, r"query\.get\('councilRender'\)\s*===\s*'1'")
         self.assertIn("CIV2_T025_COUNCIL_STATE_ONLY", self.main)
 
     def test_state_only_elision_keeps_reference_decode_order(self):

@@ -122,7 +122,8 @@ int HOST_API(host_opening_video)(void);
 int HOST_API(host_modern_open)(const char *id, uint32_t *info);
 void HOST_API(host_modern_close)(void);
 int HOST_API(host_modern_audio)(uint32_t offset, void *dst, uint32_t bytes);
-int HOST_API(host_modern_frame)(uint32_t frame, void *rgba, uint32_t bytes);
+int HOST_API(host_modern_frame)(uint32_t frame, void *rgba, uint32_t bytes,
+                                void *mask, uint32_t mask_bytes);
 /* T025 explicit Council0 shadow bridge; 0 leaves legacy rendering unchanged. */
 int HOST_API(host_council_open)(const void *source, uint32_t size);
 int HOST_API(host_council_frame)(uint32_t frame, uint32_t last, uint32_t width, uint32_t height);

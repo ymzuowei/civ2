@@ -87,6 +87,17 @@ static void put32(unsigned char *p, DWORD n)
 static void put16(unsigned char *p, WORD n)
 { p[0]=(unsigned char)n;p[1]=(unsigned char)(n>>8); }
 static int trial_extra_name(const char *base);
+static int selected_council_name(const char *base)
+{
+    const char *era = getenv("CIV2_T025_COUNCIL_ERA");
+    const char *selected = !era || !strcmp(era,"0") ? "COUNCIL0.AVI" :
+                           !strcmp(era,"1") ? "COUNCIL1.AVI" :
+                           !strcmp(era,"2") ? "COUNCIL2.AVI" : NULL;
+    if (selected) return !strcasecmp(base,selected);
+    return era && !strcmp(era,"auto") &&
+        (!strcasecmp(base,"COUNCIL0.AVI") || !strcasecmp(base,"COUNCIL1.AVI") ||
+         !strcasecmp(base,"COUNCIL2.AVI"));
+}
 static int modern_name(const char *name,char id[16])
 {
     const char *base=name,*p;
@@ -95,6 +106,8 @@ static int modern_name(const char *name,char id[16])
     for(p=name;*p;p++) if(*p=='/'||*p=='\\') base=p+1;
     n=strlen(base);
     if(n<5||n-4>=16||strcasecmp(base+n-4,".AVI")) return 0;
+    if(getenv("CIV2_T025_COUNCIL_SHADOW") && selected_council_name(base)) return 0;
+    if(getenv("CIV2_T025_EXTENDED_MEDIA") && trial_extra_name(base)) return 0;
     if(strcasecmp(base,"COUNCIL0.AVI")&&strcasecmp(base,"COUNCIL1.AVI")&&strcasecmp(base,"COUNCIL2.AVI")&&
        !trial_extra_name(base)) return 0;
     for(i=0;i<n-4;i++) id[i]=(char)toupper((unsigned char)base[i]);

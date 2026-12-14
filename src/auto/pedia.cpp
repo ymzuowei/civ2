@@ -448,7 +448,8 @@ void PediaWindow::add_link(int item_id,int x,int y,i32 link_kind, i32 rect_left,
     max_width = rect_width((RECT *)rect);
     if (text_width <= max_width) break;
     len = _strlen(textbuf.buf);
-    textbuf.buf[len - 1] = 0;
+    if (len == 0) break;
+    textbuf.buf[u8_prev((const char *)textbuf.buf,(int)len)] = 0;
   }
   if ((category == 8) && (text_width = civ_has_advance(human_civ[0],item_id), text_width != 0)) {
     gfx_set_text_color_index(0x6a);
@@ -3922,6 +3923,18 @@ void PediaWindow::draw_advance_children(GameFont *font2,int advance,int list_x2,
   }
 }
 
+/* A final unpaired UTF-8 link may use the otherwise empty second column.
+   Keep the hit rectangle within the panel and clear of any following icon. */
+static int pedia_left_link_right(int id,int advance,int desired,int midpoint,int right)
+{
+  if (desired <= midpoint) return desired;
+  if (!plat_text_utf8) return midpoint;
+  for (int next = id + 1; next < IMP_COUNT; next++) {
+    if (improvements[next].preq == advance) return midpoint;
+  }
+  return desired < right ? desired : right;
+}
+
 /* Part of PediaWindow::draw_advance_page (00564e6d): the improvements
    and wonders this advance allows, two to a row. */
 void PediaWindow::draw_advance_improvements(GameFont *font2,int advance,int list_x2,int row_height,
@@ -3949,13 +3962,12 @@ void PediaWindow::draw_advance_improvements(GameFont *font2,int advance,int list
       text_append_string_id(improvements[improvement].name);
       text_width = font2->text_width((const char *)&textbuf.buf);
       line_height = font2->line_spacing();
-      if ((in_right_col == 0) &&
-         (measure = rect_width((RECT *)&content_left),
-         measure / 2 <= (int)(text_width + x2 + 5))) {
-        measure = rect_width((RECT *)&content_left);
-        text_width = (measure / 2 - 5) - x2;
+      int link_right = x2 + text_width + 5;
+      if (in_right_col == 0) {
+        link_right = pedia_left_link_right(improvement,advance,link_right,
+                          rect_width((RECT *)&content_left) / 2,content_right);
       }
-      SetRect(&link_rect,x2,y2,text_width + x2 + 5,line_height + y2);
+      SetRect(&link_rect,x2,y2,link_right,line_height + y2);
       if (improvement < IMP_FIRST_WONDER) {
         add_link(improvement,x2,y2,1,link_rect.left,link_rect.top,
                            link_rect.right,link_rect.bottom);

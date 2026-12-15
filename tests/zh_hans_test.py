@@ -80,6 +80,124 @@ class SimplifiedChineseTranslationTests(unittest.TestCase):
                 self.assertEqual(sections_map["rules.advance.10"], "化学" if lang == "zh-Hans" else "化學")
                 self.assertEqual(sections_map["rules.advance.28"], "炸药" if lang == "zh-Hans" else "炸藥")
 
+    def test_owner_terminology(self):
+        # ymzuowei/civ2-web@3e43eaf3, approved table sections 1–6.
+        expected = {
+            'rules.advance.0': '高级飞行',
+            'rules.advance.8': '青铜冶炼',
+            'rules.advance.9': '葬礼仪式',
+            'rules.advance.13': '联合作战',
+            'rules.advance.16': '计算机',
+            'rules.advance.19': '公司制度',
+            'rules.advance.27': '间谍活动',
+            'rules.advance.31': '原教旨主义',
+            'rules.advance.32': '核聚变',
+            'rules.advance.39': '冶铁术',
+            'rules.advance.42': '领导力',
+            'rules.advance.44': '机床',
+            'rules.advance.46': '制图学',
+            'rules.advance.47': '石工术',
+            'rules.advance.48': '量产技术',
+            'rules.advance.51': '冶金术',
+            'rules.advance.53': '机动战争',
+            'rules.advance.55': '一神教',
+            'rules.advance.58': '核裂变',
+            'rules.advance.63': '水利工程',
+            'rules.advance.64': '多神教',
+            'rules.advance.70': '制冷技术',
+            'rules.advance.74': '公共卫生',
+            'rules.advance.75': '航海',
+            'rules.advance.76': '航天技术',
+            'rules.advance.77': '隐身技术',
+            'rules.advance.79': '炼钢术',
+            'rules.advance.80': '超导技术',
+            'rules.advance.86': '武士道',
+            'rules.advance.87': '车轮',
+            'rules.unit.0': '移民',
+            'rules.unit.5': '罗马军团',
+            'rules.unit.10': '山地步兵',
+            'rules.unit.12': '海军陆战队',
+            'rules.unit.15': '轻骑兵',
+            'rules.unit.24': '加农炮',
+            'rules.unit.25': '火炮',
+            'rules.unit.26': '榴弹炮',
+            'rules.unit.30': '隐身战斗机',
+            'rules.unit.31': '隐身轰炸机',
+            'rules.unit.32': '三列桨战船',
+            'rules.unit.33': '卡拉维尔帆船',
+            'rules.unit.34': '盖伦帆船',
+            'rules.unit.35': '护卫舰',
+            'rules.unit.39': '宙斯盾巡洋舰',
+            'rules.unit.40': '战列舰',
+            'rules.unit.41': '潜艇',
+            'rules.unit.44': '巡航导弹',
+            'rules.unit.45': '核导弹',
+            'rules.unit.49': '货运车队',
+            'rules.improvement.5': '市场',
+            'rules.improvement.7': '法院',
+            'rules.improvement.9': '引水渠',
+            'rules.improvement.13': '公共交通',
+            'rules.improvement.16': '制造厂',
+            'rules.improvement.17': '战略防御系统',
+            'rules.improvement.21': '核电站',
+            'rules.improvement.23': '下水道系统',
+            'rules.improvement.26': '科研实验室',
+            'rules.improvement.27': '防空导弹阵地',
+            'rules.improvement.29': '太阳能发电站',
+            'rules.improvement.32': '机场',
+            'rules.improvement.35': '宇宙飞船结构件',
+            'rules.improvement.36': '宇宙飞船组件',
+            'rules.improvement.37': '宇宙飞船模块',
+            'rules.improvement.38': '（资本化）',
+            'rules.improvement.41': '罗德岛巨像',
+            'rules.improvement.42': '亚历山大灯塔',
+            'rules.improvement.44': '神谕',
+            'rules.improvement.46': '孙子兵法学院',
+            'rules.improvement.47': '理查王的十字军东征',
+            'rules.improvement.48': '马可·波罗大使馆',
+            'rules.improvement.50': '哥白尼天文台',
+            'rules.improvement.51': '麦哲伦的远航',
+            'rules.improvement.53': '达·芬奇工作室',
+            'rules.improvement.54': '巴赫大教堂',
+            'rules.improvement.55': '牛顿学院',
+            'rules.improvement.56': '亚当·斯密贸易公司',
+            'rules.improvement.57': '达尔文的科学考察',
+            'rules.improvement.59': '埃菲尔铁塔',
+            'rules.improvement.60': '妇女选举权',
+            'rules.improvement.65': '搜寻地外文明计划',
+            'rules.improvement.66': '癌症治疗法',
+            'rules.terrain.6': '苔原',
+            'rules.terrain.7': '冰川',
+            'rules.terrain.17': '野生动物',
+            'rules.government.0': '无政府状态',
+            'rules.government.1': '专制政体',
+            'rules.government.4': '原教旨主义',
+            'rules.government.3': '共产主义',
+            'rules.leader.3.female': '克里奥佩特拉',
+            'rules.leader.4.female': '埃莉诺·罗斯福',
+            'rules.leader.7.female': '叶卡捷琳娜大帝',
+            'rules.leader.14.female': '布狄卡',
+        }
+        for key, name in expected.items():
+            with self.subTest(key=key):
+                self.assertEqual(self.simp[key], name)
+        self.assertIn('间谍活动', self.simp['council1.F3'])
+        self.assertIn('移民', self.simp['menu.41b'])
+        self.assertIn('金币', self.simp['menu.752'])
+        self.assertIn('铁器时代', self.simp['describe.TERRAIN.Iron'])
+        self.assertIn('间谍报告', self.simp['label.726'])
+        self.assertIn('联合作战', self.simp['describe.CONCEPT.Airlift'])
+
+    def test_accepted_language_structure(self):
+        # Fingerprint the accepted order, line boundaries and substitution/control tokens.
+        import hashlib
+        tokens = re.compile(r'^@@.*|%\w+|@[\w.]+?=|<[^>\n]+>|[\n^|&\\]|\$[A-Z0-9]+', re.M | re.ASCII)
+        structure = '\0'.join(tokens.findall(SIMP.read_text(encoding='utf-8')))
+        self.assertEqual(hashlib.sha256(structure.encode()).hexdigest(),
+                         '1b52b83bd29372251cf93364613f9226432ee7da17c8139f86396ba3d73b5cab')
+        self.assertEqual(hashlib.sha256(TRAD.read_bytes()).hexdigest(),
+                         'a70d5d1feef1f07fae913095b20f380e4960d8e9024a6f7125eda42f14bc184f')
+
     def test_web_versioned_language_policy(self):
         native = (ROOT / 'src/game/lang.cpp').read_text(encoding='utf-8')
         web = (ROOT / 'src/web/main.js').read_text(encoding='utf-8')

@@ -7,7 +7,15 @@
 #include "plat.h"
 #include "../host/host.h"
 
+typedef struct Res {
+    const unsigned char *entry, *p;
+    unsigned size;
+    HRSRC handle;
+    struct Res *next;
+} Res;
+
 typedef struct {
+    Res *resources;
     char name[260];
     unsigned char *image;       /* whole file */
     size_t size;
@@ -102,9 +110,9 @@ static const unsigned char *dir_find(Module *m, const unsigned char *dir, const 
     return NULL;
 }
 
-static const unsigned char *find_res(Module *m, const char *name, const char *type, unsigned *size)
+static const unsigned char *resource_entry(Module *m, const char *name, const char *type)
 {
-    const unsigned char *t, *n, *l, *base;
+    const unsigned char *t, *n, *base;
     if (!m || !m->rsrc_off)
         return NULL;
     base = m->image + m->rsrc_off;
@@ -114,7 +122,12 @@ static const unsigned char *find_res(Module *m, const char *name, const char *ty
     n = dir_find(m, t, name, 0);
     if (!n)
         return NULL;
-    l = dir_find(m, n, NULL, 1);            /* first language */
+    return dir_find(m, n, NULL, 1);         /* first language */
+}
+
+static const unsigned char *find_res(Module *m, const char *name, const char *type, unsigned *size)
+{
+    const unsigned char *l = resource_entry(m, name, type);
     if (!l)
         return NULL;
     *size = rd32(l + 4);
@@ -172,6 +185,12 @@ WINBOOL WINAPI FreeLibrary(HMODULE h)
     Module *m = obj_get(h, OBJ_MODULE);
     if (!m || h == exe_module)
         return FALSE;
+    while (m->resources) {
+        Res *r = m->resources;
+        m->resources = r->next;
+        obj_free(r->handle);
+        free(r);
+    }
     free(m->image);
     free(m);
     obj_free(h);
@@ -220,16 +239,14 @@ FARPROC WINAPI GetProcAddress(HMODULE h, LPCSTR name)
 
 /* ---- resources ---- */
 
-typedef struct { const unsigned char *p; unsigned size; } Res;
-
 char plat_res_module[32];       /* the module the last resource found is in */
 
 HRSRC WINAPI FindResourceA(HMODULE h, LPCSTR name, LPCSTR type)
 { API_TRACE();
     Res *r;
-    unsigned size;
     Module *m = module_of(h);
-    const unsigned char *p = find_res(m, name, type, &size);
+    const unsigned char *entry = resource_entry(m, name, type);
+    const unsigned char *p = entry ? rva_ptr(m, rd32(entry)) : NULL;
     if (!p)
         return 0;
     {   /* the module's file name, lower case (HD graphics: the pack's resource/MODULE/...) */
@@ -242,10 +259,21 @@ HRSRC WINAPI FindResourceA(HMODULE h, LPCSTR name, LPCSTR type)
             plat_res_module[i] = (char)tolower((unsigned char)base[i]);
         plat_res_module[i] = 0;
     }
+    /* HRSRC identifies the directory entry, even when two entries share
+     * data. The descriptor and locked bytes live until module unload. */
+    for (r = m->resources; r; r = r->next)
+        if (r->entry == entry)
+            return r->handle;
     r = malloc(sizeof *r);
+    if (!r)
+        return 0;
+    r->entry = entry;
     r->p = p;
-    r->size = size;
-    return obj_new(OBJ_RSRC, r);
+    r->size = rd32(entry + 4);
+    r->handle = obj_new(OBJ_RSRC, r);
+    r->next = m->resources;
+    m->resources = r;
+    return r->handle;
 }
 
 HGLOBAL WINAPI LoadResource(HMODULE h, HRSRC r) { API_TRACE(); (void)h; return obj_get(r, OBJ_RSRC) ? r : 0; }

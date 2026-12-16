@@ -433,8 +433,9 @@ int WINAPI ReleaseDC(HWND h, HDC hdc)
     (void)h;
     if (!dc || dc->is_memory)
         return 0;
-    /* Class and own DCs (CS_OWNDC) keep working after release. */
-    if (dc->wnd && dc->wnd != desktop && dc->wnd->cls && (dc->wnd->cls->wc.style & (CS_OWNDC | CS_CLASSDC)))
+    /* Only GetDC's cached client DC survives release. GetWindowDC always
+     * creates a temporary DC, even on a window with a private DC. */
+    if (dc->wnd && dc->wnd->own_dc == hdc)
         return 1;
     rgn_free(&dc->clip);
     obj_free(hdc);

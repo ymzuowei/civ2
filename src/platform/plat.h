@@ -36,6 +36,11 @@ typedef enum {
     OBJ_COUNT
 } ObjType;
 
+/* OBJ_NONE selects the registry total. No object pointers cross this API. */
+enum { OBJ_LIVE, OBJ_PEAK, OBJ_CREATED, OBJ_FREED, OBJ_STOCK,
+       OBJ_EXHAUSTED_TYPE, OBJ_FATAL, OBJ_TYPES };
+uint32_t plat_diag_handles(unsigned type, unsigned metric);
+
 typedef uint32_t Handle;                        /* any handle: (type << 16) | slot */
 void *obj_get(Handle h, ObjType t);             /* NULL if h is not a live object of type t */
 ObjType obj_type(Handle h);

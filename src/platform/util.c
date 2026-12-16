@@ -14,6 +14,33 @@
 static struct { ObjType type; void *obj; int stock; } objs[MAX_OBJ];
 static int next_free = 1;
 
+static uint32_t counts[OBJ_COUNT][OBJ_STOCK + 1];
+static ObjType exhausted_type;
+static int fatal;
+
+uint32_t plat_diag_handles(unsigned type, unsigned metric)
+{
+    if (metric == OBJ_TYPES) return OBJ_COUNT;
+    if (metric == OBJ_EXHAUSTED_TYPE) return exhausted_type;
+    if (metric == OBJ_FATAL) return fatal;
+    return type < OBJ_COUNT && metric <= OBJ_STOCK ? counts[type][metric] : 0;
+}
+
+static void created(ObjType type)
+{
+    uint32_t *c = counts[type];
+    c[OBJ_CREATED]++;
+    if (++c[OBJ_LIVE] > c[OBJ_PEAK])
+        c[OBJ_PEAK] = c[OBJ_LIVE];
+}
+
+static void released(ObjType type, int stock)
+{
+    counts[type][OBJ_FREED]++;
+    counts[type][OBJ_LIVE]--;
+    counts[type][OBJ_STOCK] -= stock;
+}
+
 Handle obj_new(ObjType t, void *obj)
 {
     int i, n;
@@ -24,9 +51,19 @@ Handle obj_new(ObjType t, void *obj)
             objs[i].obj = obj;
             objs[i].stock = 0;
             next_free = i + 1;
+            created(t);
+            created(OBJ_NONE);
             return ((Handle)t << 16) | (Handle)i;
         }
     }
+    exhausted_type = t;
+    fprintf(stderr, "handles requested=%u [type live peak created freed stock]\n", (unsigned)t);
+    for (i = 0; i < OBJ_COUNT; i++) {
+        const uint32_t *c = counts[i];
+        fprintf(stderr, "%d %u %u %u %u %u\n", i, c[OBJ_LIVE], c[OBJ_PEAK],
+                c[OBJ_CREATED], c[OBJ_FREED], c[OBJ_STOCK]);
+    }
+    fflush(stderr);
     plat_fatal("out of handles");
     return 0;
 }
@@ -34,7 +71,7 @@ Handle obj_new(ObjType t, void *obj)
 static int slot_of(Handle v, ObjType *t)
 {
     int i = (int)(v & 0xffff);
-    if (!v || (v >> 16) >= OBJ_COUNT || i >= MAX_OBJ || objs[i].type != (ObjType)(v >> 16))
+    if (!(v >> 16) || (v >> 16) >= OBJ_COUNT || i >= MAX_OBJ || objs[i].type != (ObjType)(v >> 16))
         return 0;
     if (t)
         *t = objs[i].type;
@@ -58,6 +95,8 @@ void obj_free(Handle h)
 {
     int i = slot_of(h, NULL);
     if (i) {
+        released(objs[i].type, objs[i].stock);
+        released(OBJ_NONE, objs[i].stock);
         objs[i].type = OBJ_NONE;
         objs[i].obj = NULL;
     }
@@ -66,8 +105,11 @@ void obj_free(Handle h)
 void obj_set_stock(Handle h)
 {
     int i = slot_of(h, NULL);
-    if (i)
+    if (i && !objs[i].stock) {
+        counts[objs[i].type][OBJ_STOCK]++;
+        counts[OBJ_NONE][OBJ_STOCK]++;
         objs[i].stock = 1;
+    }
 }
 
 int obj_is_stock(Handle h)
@@ -256,6 +298,7 @@ void plat_fatal(const char *fmt, ...)
 {
     char buf[1024];
     va_list ap;
+    fatal = 1;
     va_start(ap, fmt);
     vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);

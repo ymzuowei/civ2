@@ -43,6 +43,8 @@ jobs:
           else
             CIV2_NATIVE_ONLY=1 python3 tests/civ2_t025_native_integration_test.py
           fi
+      - name: Run native caravan selection regression
+        run: python3 -B tests/caravan_selection_test.py
       - name: Build the shared WebAssembly C module once
         run: python3 tools/build_port.py module c
       - name: Assemble the Web site from the already-built module

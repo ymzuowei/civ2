@@ -2607,74 +2607,60 @@ static void city_process_production_ai_diplomat(uptr city,uptr civ,iptr &unit,ip
    choose its commodity. */
 static void city_process_production_caravan_dialog(uptr city,uptr civ,iptr unit)
 {
-  int result;
-  iptr str;
-  iptr option_id;
-  i32 value;
-  iptr option_index;
-  char goods_amount;
-  iptr choice;
-  iptr unit_type2;
+  int choice;
+  int commodity;
+  const int commodity_count = sizeof commodity_names / sizeof commodity_names[0];
 
   Dialog caravan_dialog(0x4000);
   mapviews_ensure_visible((int)cities[city].x,(int)cities[city].y,
                      cities[city].owner);
-  do {
+  for (;;) {
     text_set_string_arg(0,(const char *)&cities[city].name);
     caravan_dialog.load_game_text((const char *)&str_caravanbuilt);
-    for (unit_type2 = 0; unit_type2 < 3; unit_type2++) {
-      if (-1 < *(char *)&cities[city].supplies[unit_type2]) {
-        value = 0;
-        option_index = unit_type2;
-        str = (iptr)label_string(commodity_names
-                                   [*(char *)&cities[city].supplies[unit_type2]]);
-        caravan_dialog.add_option((const char *)str,option_index,value)
-        ;
+    for (int slot = 0; slot < 3; slot++) {
+      int good = (signed char)cities[city].supplies[slot];
+      if (0 <= good && good < commodity_count) {
+        caravan_dialog.add_option(label_string(commodity_names[good]),slot,0);
       }
     }
-    value = 0;
-    option_id = 3;
-    str = (iptr)label_string(label_table.string_ids[0xc0]);
-    caravan_dialog.add_option((const char *)str,option_id,value);
+    caravan_dialog.add_option(label_string(label_table.string_ids[0xc0]),3,0);
     choice = caravan_dialog.show_modal(0);
+    /* Cancel/close returns -1, not a commodity slot. The already-built unit
+       still needs a cargo choice. Reopen without changing game state. */
+    if (choice < 0 || choice > 3)
+      continue;
+    commodity = choice == 3 ? -1 : (signed char)cities[city].supplies[choice];
+    /* Negative supply entries denote unavailable goods. A stale selection
+       or an out-of-range commodity must not index the name table. */
+    if (choice != 3 && (commodity < 0 || commodity >= commodity_count))
+      continue;
+
     if (caravan_dialog.result_extra == 0) {
-      if (choice < 3) {
-        text_set_label_arg(0,commodity_names
-                             [*(char *)&cities[city].supplies[choice]]);
+      if (choice != 3) {
+        text_set_label_arg(0,commodity_names[commodity]);
       }
       else {
-        str = (iptr)label_string(label_table.string_ids[0xc0]);
-        text_set_string_arg(0,(const char *)str);
+        text_set_string_arg(0,label_string(label_table.string_ids[0xc0]));
       }
-      result = popup_game((const char *)&str_caraconfirm);
-      if (result != 0) {
-        caravan_dialog.result_extra = 1;
+      if (popup_game((const char *)&str_caraconfirm) == 0) {
+        /* The confirmation is itself modal; revalidate before committing. */
+        if (choice == 3 || (signed char)cities[city].supplies[choice] == commodity)
+          break;
       }
     }
-    else if (choice < 3) {
-      trade_commodity_cities_dialog(civ,*(char *)&cities[city].supplies[choice]);
+    else if (choice != 3) {
+      trade_commodity_cities_dialog(civ,commodity);
     }
     else {
       popup_game((const char *)&str_nofoodreport);
     }
-  } while (caravan_dialog.result_extra != 0);
+  }
   if (dlg_input.help_pressed != 0) {
     city_calc.zoom_requested = 1;
   }
-  if (choice < 3) {
-    if (*(char *)&cities[city].supplies[choice] < 1) {
-      units[unit].counter = ~cities[city].supplies[choice] + 1;
-    }
-    else {
-      units[unit].counter = cities[city].supplies[choice];
-    }
-    if (*(char *)&cities[city].supplies[choice] < 1) {
-      goods_amount = ~cities[city].supplies[choice] + 1;
-    }
-    else {
-      goods_amount = *(char *)&cities[city].supplies[choice];
-    }
-    *(char *)&cities[city].supplies[choice] = -goods_amount;
+  if (choice != 3) {
+    units[unit].counter = commodity;
+    cities[city].supplies[choice] = -commodity;
   }
   else {
     units[unit].counter = 0xff;
